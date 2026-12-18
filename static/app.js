@@ -870,6 +870,8 @@ async function home() {
           ${!(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) && AUTH.bot ? `<a class="hb tgb" href="https://t.me/${esc(AUTH.bot)}" target="_blank" rel="noopener" aria-label="Ouvrir Témoin dans Telegram"><svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.4 3.6 2.9 10.7c-1.3.5-1.3 1.2-.2 1.5l4.7 1.5 1.8 5.6c.2.6.4.8.9.8.4 0 .6-.2.9-.4l2.3-2.2 4.7 3.5c.9.5 1.5.2 1.7-.8l3.1-14.6c.3-1.3-.5-1.9-1.4-1.5zM8.5 13.2l9.9-6.2c.5-.3.9-.1.5.2l-8.1 7.3-.3 3.4z"/></svg><span>Telegram</span></a>` : ""}
         </div>
       </div>
+      ${me ? `<form class="askbox" id="hfadd" style="margin:14px 0 0"><input class="input" id="hfcode" maxlength="12" autocapitalize="characters" placeholder="Ajouter un ami : son code (8 caractères)" autocomplete="off"><button class="send" aria-label="Ajouter un ami">${ic("plus")}</button></form>
+      <p class="help" id="hfmycode" style="margin:6px 2px 0" hidden></p>` : ""}
       ${mine.length ? `<button class="vsw" id="vgo" type="button">Vos vidéos ${ic("chev", "vdc")}</button>` : ""}
       ${!live || !me ? `<p>${!live ? "Le direct a besoin de l'appli Témoin. Ici, ajoutez une vidéo déjà filmée."
         : "Filmez maintenant, partez après."}</p>` : ""}
@@ -915,7 +917,18 @@ async function home() {
     cleanup.push(() => { view.removeEventListener("touchstart", ts); view.removeEventListener("touchend", te); });
   }
   { const gf = $("#gfill"); if (gf) setTimeout(() => { gf.style.strokeDashoffset = gf.dataset.off; }, 250); }
-  if (me) api("api/friends").then(fr => { const k = fr.friends.filter(x => x.incoming).length, b = $("#hamis span"); if (b && k) b.textContent = "Amis · " + k; }).catch(() => {});
+  if (me) {
+    api("api/friends").then(fr => {
+      const k = fr.friends.filter(x => x.incoming).length, b = $("#hamis span"); if (b && k) b.textContent = "Amis · " + k;
+      const mc = $("#hfmycode");
+      if (mc && fr.code) { mc.innerHTML = `Mon code ami : <b>${esc(fr.code)}</b> · <a href="#" id="hcpy">Copier</a>`; mc.hidden = false;
+        $("#hcpy").onclick = async e => { e.preventDefault(); try { await copyText(fr.code); toast("Copié."); } catch {} }; }
+    }).catch(() => {});
+    const hf = $("#hfadd");
+    if (hf) hf.onsubmit = async e => { e.preventDefault(); const v = $("#hfcode").value.trim(); if (!v) return;
+      try { const j = await api("api/friends/add", {code: v}); toast(j.status === "ok" ? "Vous êtes maintenant amis." : "Demande envoyée."); $("#hfcode").value = ""; }
+      catch (x) { toast(x.message, "bad"); } };
+  }
   $("#hsig").onclick = () => openSignal(() => { location.hash = "#/map"; });
   const hf = $("#hfile");
   if (hf) hf.onchange = async e => {
