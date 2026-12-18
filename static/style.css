@@ -1680,3 +1680,5 @@ label.hb{cursor:pointer}
 .rkline{display:flex;align-items:center;gap:8px;width:100%;margin:10px 0 0;padding:10px 12px;background:transparent;border:1px solid #ffd400;color:#ffd400;font:inherit;font-size:14px;text-align:left;cursor:pointer}.rkline span{flex:1}
 .faster{display:flex;align-items:center;gap:12px;width:100%;margin:12px 0 4px;padding:12px;background:transparent;border:2px solid #ffd400;color:inherit;text-align:left;font:inherit;cursor:pointer}
 .faster>.ic:first-child{flex:none;color:#ffd400}.faster span{flex:1}.faster b{display:block;font-family:var(--hd);font-size:18px;text-transform:uppercase;color:#ffd400}.faster small{display:block;color:var(--mut);font-size:13px;line-height:1.35}
+
+.growban .ginfo{width:52px;font-size:26px;border-width:2px}
