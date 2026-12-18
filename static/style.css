@@ -1629,3 +1629,29 @@ html,body{overflow:hidden;overscroll-behavior:none;position:fixed;width:100%}
 .ov-ig small{color:var(--fg2);font-size:13px}
 .ov-ig .igf{flex:none;padding:8px 14px;background:var(--fg);color:var(--bg);font-family:var(--hd);font-weight:700;text-transform:uppercase;font-size:16px;text-decoration:none}
 .igic svg{width:100%;height:100%}
+
+#tabs .tabrec{position:relative}
+#tabs .tabrec .badge{top:2px;left:calc(50% + 14px);right:auto}
+#tabs .tabrec i.badge{position:absolute;top:2px;left:calc(50% + 12px);right:auto;width:auto;min-width:17px;height:17px;padding:0 4px;border-radius:99px;background:var(--sos);box-shadow:none;display:grid}
+#tabs .tabrec i.badge[hidden]{display:none}
+
+label.hb{cursor:pointer}
+.hb.busy{opacity:.6;pointer-events:none}
+
+/* photo / video selector on the camera screen */
+.lvmode{display:flex;gap:4px;padding:3px;background:rgba(0,0,0,.5);border:1px solid rgba(255,255,255,.25)}
+.lvmode[hidden]{display:none}
+.lvmode button{min-width:84px;height:32px;padding:0 14px;color:rgba(255,255,255,.65);font-family:var(--hd);font-weight:700;font-size:17px;text-transform:uppercase;letter-spacing:.04em;transition:background .15s,color .15s}
+.lvmode button.on{background:#fff;color:#0a0a0a}
+.recbtn.photo i{background:#fff}
+.live.flash::after{content:"";position:absolute;inset:0;background:#fff;opacity:.85;z-index:9;pointer-events:none;animation:lvflash .18s ease-out forwards}
+@keyframes lvflash{to{opacity:0}}
+
+/* Mes vidéos: grid / list switch */
+.myvbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 16px 14px}
+.myvn{color:var(--fg2);font-size:13.5px}
+.myvmode{display:flex;border:1.5px solid var(--line);padding:2px;gap:2px}
+.myvmode button{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;color:var(--mut);font-family:var(--hd);font-weight:700;font-size:16px;text-transform:uppercase;letter-spacing:.03em}
+.myvmode button .ic{width:16px;height:16px}
+.myvmode button.on{background:var(--fg);color:var(--bg)}
+.myvl{margin:0}

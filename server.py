@@ -1101,7 +1101,8 @@ def keep_for_later(rid):
     if not ext:
         return False
     dst = ORIG / f"{rid}.{ext}"
-    src.rename(dst)
+    import shutil
+    shutil.move(str(src), str(dst))   # originals/ lives on the NAS: a plain rename fails across disks ("Invalid cross-device link")
     private_thumb(rid, dst)
     kind = "image" if ext in ("jpg", "png", "webp") else "video"
     with db() as c:
