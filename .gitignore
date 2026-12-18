@@ -1,0 +1,9 @@
+# secrets and live data: never commit
+.*
+!.gitignore
+data-real/
+data*/
+*.db
+*.before-*
+*.bak-*
+__pycache__/

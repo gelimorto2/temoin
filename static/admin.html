@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Témoin · Administration</title>
+<meta name="theme-color" content="#0a0a0a">
+<script>try{if(localStorage.getItem("wb_theme")==="light")document.documentElement.dataset.theme="light"}catch(e){}</script>
+<link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+<style>
+@font-face{font-family:"Barlow Condensed";font-weight:600;font-display:swap;src:url(fonts/barlow-condensed-600.woff2) format("woff2")}
+@font-face{font-family:"Barlow Condensed";font-weight:700;font-display:swap;src:url(fonts/barlow-condensed-700.woff2) format("woff2")}
+:root{--bg:#0a0a0a;--s1:#141414;--s2:#1e1e1e;--line:#2a2a2a;--fg:#f5f5f2;--fg2:#c9c9c4;--mut:#8f8f8a;--hl:#ffd400;--bad:#ff4d4d;--ok:#3ccf8e;
+  --hd:"Barlow Condensed","Arial Narrow",system-ui,sans-serif}
+:root[data-theme=light]{--bg:#f5f5f2;--s1:#fff;--s2:#ebebe7;--line:#d6d6d1;--fg:#0a0a0a;--fg2:#3a3a37;--mut:#6b6b66;--bad:#c4251c;--ok:#12805a}
+*{box-sizing:border-box;border-radius:0}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--hl)}
+h1,h2,.btn,.tab,.stat b{font-family:var(--hd);text-transform:uppercase;letter-spacing:.02em}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:2px solid var(--fg);display:flex;align-items:center;gap:10px;padding:10px 16px}
+header h1{margin:0;font-size:26px;flex:1}
+header h1 i{font-style:normal;background:var(--hl);color:#0a0a0a;padding:0 6px;margin-left:6px}
+.btn{height:40px;padding:0 16px;border:2px solid var(--fg);background:none;cursor:pointer;font-size:17px;font-weight:700}
+.btn.p{background:var(--fg);color:var(--bg)}.btn.d{color:var(--bad);border-color:var(--bad)}.btn.sm{height:32px;padding:0 10px;font-size:15px}
+a.btn{color:inherit}
+.btn:disabled{opacity:.35;cursor:default}
+nav{display:flex;gap:18px;overflow-x:auto;padding:0 16px;border-bottom:2px solid var(--fg);position:sticky;top:60px;background:var(--bg);z-index:4;scrollbar-width:none}
+.tab{background:none;border:0;border-bottom:3px solid transparent;height:42px;padding:0 2px;font-size:18px;font-weight:600;color:var(--mut);cursor:pointer;white-space:nowrap}
+.tab.on{color:var(--fg);border-bottom-color:var(--hl)}
+.tab em{font-style:normal;color:var(--hl);margin-left:4px}
+main{max-width:980px;margin:0 auto;padding:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.stat{border:2px solid var(--line);background:var(--s1);padding:10px 12px}
+.stat b{display:block;font-size:38px;line-height:1;font-weight:700}
+.stat span{color:var(--mut);font-size:13px}
+.stat.hot{border-color:var(--hl)}
+h2{font-size:22px;margin:22px 0 8px;border-bottom:2px solid var(--fg);padding-bottom:4px}
+.row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.row>div{flex:1;min-width:180px}.row small{display:block;color:var(--mut)}
+.acts{display:flex;gap:6px;flex-wrap:wrap}
+.tag{display:inline-block;border:1px solid var(--line);padding:0 6px;font-size:12px;color:var(--fg2);margin-right:4px}
+.tag.hl{background:var(--hl);color:#0a0a0a;border-color:var(--hl);font-weight:700}.tag.bad{border-color:var(--bad);color:var(--bad)}
+.card{border:2px solid var(--line);background:var(--s1);margin-bottom:12px}
+.card .media{display:flex;gap:12px;padding:10px;flex-wrap:wrap}
+.card video,.card img{width:180px;max-width:100%;background:#000;aspect-ratio:9/16;object-fit:cover}
+.card .info{flex:1;min-width:200px}.card .acts{padding:0 10px 10px}
+input,select,textarea{background:var(--s1);border:2px solid var(--line);padding:8px 10px;width:100%}
+input:focus,textarea:focus,select:focus{border-color:var(--hl)}
+label{display:block;font-size:13px;color:var(--mut);margin:10px 0 3px}
+.login{max-width:360px;margin:12vh auto;padding:0 16px}.login h1{font-size:40px;margin:0 0 16px}
+.err{color:var(--bad);margin:8px 0;min-height:1em}
+.empty{color:var(--mut);padding:30px 0;text-align:center}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:10px 16px;font-weight:600;z-index:20;display:none}
+#toast.bad{background:var(--bad);color:#fff}
+.dlg{position:fixed;inset:0;background:#000b;display:grid;place-items:center;z-index:30;padding:16px}
+.dlg>div{background:var(--bg);border:2px solid var(--fg);padding:16px;width:100%;max-width:380px}
+.dlg h3{font-family:var(--hd);text-transform:uppercase;font-size:24px;margin:0 0 6px}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div id="toast"></div>
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const root = $("#root");
+const T = new URLSearchParams(location.search).get("t") || "";   // optional WB_ADMIN_TOKEN, same as the app
+async function api(path, body) {
+  const url = path + (T ? (path.includes("?") ? "&" : "?") + "t=" + encodeURIComponent(T) : "");
+  const r = await fetch(url, body === undefined ? {cache: "no-store"} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(j.error || "Erreur " + r.status); e.status = r.status; e.data = j; throw e; }
+  return j;
+}
+let tm; function toast(m, bad) { const t = $("#toast"); t.textContent = m; t.className = bad ? "bad" : ""; t.style.display = "block"; clearTimeout(tm); tm = setTimeout(() => t.style.display = "none", 2800); }
+const fmt = ts => ts ? new Date(ts * 1000).toLocaleString("fr-FR", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}) : "";
+const KIND = {police: "Police", violence: "Violences", arrest: "Arrestation", fire: "Incendie", accident: "Accident", other: "Autre"};
+const ST = {published: "Publiées", moderation: "À vérifier", review: "Privées", rejected: "Refusées", processing: "En traitement", live: "En direct", failed: "Échecs"};
+let tab = "home", D = null, L = {};
+
+function loginView(msg, step = 0, keep = {}) {
+  root.innerHTML = `<div class="login"><h1>Témoin<br>Administration</h1>
+    <label>Email</label><input id="em" type="email" autocomplete="username" value="${esc(keep.email || "")}" ${step ? "readonly" : ""}>
+    <label>Mot de passe</label><input id="pw" type="password" autocomplete="current-password" value="${esc(keep.password || "")}" ${step ? "readonly" : ""}>
+    ${step ? `<label>Code de vérification (2FA)</label><input id="cd" inputmode="numeric" autocomplete="one-time-code" autofocus>` : ""}
+    <div class="err">${esc(msg || "")}</div><button class="btn p" id="go" style="width:100%">${step ? "Valider" : "Connexion"}</button></div>`;
+  const go = async () => {
+    const email = $("#em").value, password = $("#pw").value, code = step ? $("#cd").value : "";
+    try {
+      const j = await api("api/login", {email, password, code, hp: "", age: Math.floor(performance.now() / 1000)});
+      if (j.need) return loginView("", 1, {email, password});
+      boot();
+    } catch (e) { loginView(e.message, step, {email, password}); }
+  };
+  $("#go").onclick = go; root.querySelectorAll("input").forEach(i => i.onkeydown = e => { if (e.key === "Enter") go(); });
+}
+
+async function boot() {
+  let me;
+  try { me = await api("api/me"); } catch { me = {}; }
+  if (T) { D = null; return shell(); }
+  if (!me.user) return loginView();
+  if (me.user.admin == null) { root.innerHTML = `<div class="login"><h1>Accès refusé</h1><p>Ce compte n'est pas modérateur.</p><button class="btn" id="lo">Déconnexion</button></div>`; $("#lo").onclick = logout; return; }
+  shell();
+}
+async function logout() { try { await api("api/logout", {}); } catch {} loginView(); }
+
+async function shell() {
+  root.innerHTML = `<header><h1>Témoin<i>Admin</i></h1>${location.hostname.startsWith("temoindev") ? "" : `<a class="btn sm" href="./#/account" style="display:inline-flex;align-items:center;text-decoration:none">← Appli</a>`}<button class="btn sm" id="th">Clair/Sombre</button><button class="btn sm" id="rf">Actualiser</button>${T ? "" : `<button class="btn sm" id="lo">Quitter</button>`}</header><nav id="nav"></nav><main id="main"></main>`;
+  $("#th").onclick = () => { const l = document.documentElement.dataset.theme === "light"; if (l) delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = "light"; try { localStorage.setItem("wb_theme", l ? "dark" : "light"); } catch {} };
+  $("#rf").onclick = () => render(); if ($("#lo")) $("#lo").onclick = logout;
+  render();
+}
+
+async function load() {
+  try {
+    const [ov, ls, st, bn] = await Promise.all([api("api/admin/overview"), api("api/admin/list"), api("api/status"), api("api/admin/bans")]);
+    D = ov; L = {list: ls.reports, ann: st.announcements, maint: st.maintenance, bans: bn.bans};
+  } catch (e) {
+    if (e.status === 401 || e.status === 403) return false;
+    toast(e.message, true);
+  }
+  return true;
+}
+async function render() {
+  if (!(await load())) return loginView("Session expirée.");
+  const S = D.stats, q = L.list.filter(r => r.status === "moderation"), fl = L.list.filter(r => r.status === "published" && r.flags > 0);
+  const tabs = [["home", "Tableau"], ["queue", "À vérifier", q.length], ["flagged", "Signalées", fl.length], ["users", "Comptes"], ["signals", "Signaux", S.signals_live], ["ann", "Annonces"], ["maint", "Maintenance"], ["bans", "Bans", S.bans]];
+  $("#nav").innerHTML = tabs.map(([k, n, c]) => `<button class="tab ${k === tab ? "on" : ""}" data-t="${k}">${n}${c ? `<em>${c}</em>` : ""}</button>`).join("");
+  $$("#nav .tab").forEach(b => b.onclick = () => { tab = b.dataset.t; render(); });
+  const m = $("#main");
+  ({home: homeV, queue: () => cardsV(q, "Rien à vérifier."), flagged: () => cardsV(fl, "Aucun signalement."), users: usersV, signals: signalsV, ann: annV, maint: maintV, bans: bansV})[tab](m);
+  bindActions(m);
+}
+const stat = (v, l, hot) => `<div class="stat ${hot ? "hot" : ""}"><b>${v}</b><span>${l}</span></div>`;
+function homeV(m) {
+  const S = D.stats, V = S.videos;
+  m.innerHTML = `<div class="grid">${stat(S.queue, "à vérifier", S.queue)}${stat(S.appeals, "demandes de réanalyse", S.appeals)}${stat(S.flagged, "signalées", S.flagged)}${stat(S.bans, "bans actifs")}</div>
+  <h2>Comptes</h2><div class="grid">${stat(S.users, "comptes")}${stat(S.users_day, "nouveaux (24 h)")}${stat(S.users_week, "nouveaux (7 j)")}</div>
+  <h2>Vidéos</h2><div class="grid">${Object.keys(ST).filter(k => V[k]).map(k => stat(V[k], ST[k].toLowerCase())).join("") || `<div class="empty">Aucune.</div>`}${stat(S.hidden, "masquées")}${stat(S.comments, "commentaires")}</div>
+  <h2>Signaux carte</h2><div class="grid">${stat(S.signals_live, "actifs (1 h)", S.signals_live)}${stat(S.signals_day, "sur 24 h")}</div>`;
+}
+function cardsV(list, empty) {
+  const m = $("#main");
+  m.innerHTML = list.length ? list.map(r => `<div class="card"><div class="media">
+    ${r.kind === "video" ? `<video controls preload="none" poster="thumb/${r.id}" src="media/${r.id}"></video>` : `<img src="thumb/${r.id}" alt="">`}
+    <div class="info"><b>#${r.id}</b> ${r.appeal ? `<span class="tag hl">Réanalyse demandée</span>` : ""}${r.ai_verdict ? `<span class="tag ${r.ai_verdict === "ok" ? "" : "bad"}">IA : ${esc(r.ai_verdict)}</span>` : ""}${r.hidden ? `<span class="tag">masquée</span>` : ""}<span class="tag">${esc(r.status)}</span>
+    <small style="display:block;color:var(--mut)">${esc(r.place || "Lieu inconnu")} · ${fmt(r.event_ts)} · compte n°${r.user_id}</small>
+    <p>${esc(r.text || "")}</p>
+    ${r.flag_reasons && r.flag_reasons.length ? `<small>Signalements (${r.flags}) : ${esc(r.flag_reasons.join(", "))}</small>` : ""}</div></div>
+    <div class="acts">${r.status === "moderation" ? `<button class="btn sm p" data-a="approve" data-id="${r.id}">Publier</button><button class="btn sm d" data-a="reject" data-id="${r.id}">${r.appeal ? "Refuser + ban 24 h" : "Refuser"}</button>` : ""}
+    ${r.hidden ? `<button class="btn sm" data-a="show" data-id="${r.id}">Réafficher</button>` : `<button class="btn sm" data-a="hide" data-id="${r.id}">Masquer</button>`}
+    <button class="btn sm" data-ban="${r.user_id}">Bannir l'auteur</button><button class="btn sm d" data-a="delete" data-id="${r.id}">Supprimer</button></div></div>`).join("") : `<div class="empty">${empty}</div>`;
+}
+function usersV(m) {
+  m.innerHTML = `<input id="uq" placeholder="Filtrer (email, n°, pseudo)…"><div id="ul"></div>`;
+  const draw = () => { const f = $("#uq").value.toLowerCase(); $("#ul").innerHTML = D.users.filter(u => !f || (u.label + " " + u.id + " " + (u.pseudo || "")).toLowerCase().includes(f)).map(u => `<div class="row"><div><b>${esc(u.label)}</b> ${u.admin ? `<span class="tag hl">modérateur</span>` : ""}${u.ban ? `<span class="tag bad">banni ${u.ban.until ? "jusqu'au " + fmt(u.ban.until) : "définitif"}</span>` : ""}
+    <small>n°${u.id}${u.pseudo ? " · " + esc(u.pseudo) : ""} · inscrit ${fmt(u.created)}${u.last ? " · vu " + fmt(u.last) : ""} · ${u.total != null ? u.total : u.reports} vidéo(s)${u.rejected ? ", " + u.rejected + " refusée(s)" : ""}</small></div>
+    <div class="acts">${u.admin ? "" : u.ban ? `<button class="btn sm" data-unban="${u.ban.id}">Lever le ban</button>` : `<button class="btn sm" data-ban="${u.id}">Bannir…</button>`}</div></div>`).join("") || `<div class="empty">Personne.</div>`; bindActions($("#ul")); };
+  $("#uq").oninput = draw; draw();
+}
+function signalsV(m) {
+  const now = D.now;
+  m.innerHTML = D.signals.length ? D.signals.map(s => { const live = s.created > now - D.ttl; return `<div class="row"><div><b>${KIND[s.kind] || esc(s.kind)}</b> ${live ? `<span class="tag hl">actif</span>` : `<span class="tag">expiré</span>`}
+    <small>${fmt(s.created)} · compte n°${s.user_id} · <a style="color:var(--fg2)" target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${s.lat}&mlon=${s.lon}#map=16/${s.lat}/${s.lon}">${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}</a></small></div>
+    <div class="acts"><button class="btn sm d" data-sigdel="${s.id}">Supprimer</button><button class="btn sm" data-ban="${s.user_id}">Bannir</button></div></div>`; }).join("") : `<div class="empty">Aucun signal.</div>`;
+}
+function annV(m) {
+  m.innerHTML = `<label>Titre</label><input id="at" maxlength="80"><label>Message</label><textarea id="ab" rows="3" maxlength="600"></textarea>
+    <label>Lieu (optionnel)</label><input id="apl" maxlength="80" placeholder="Ex. : Vieux-Port, Marseille"><label><input type="checkbox" id="au" style="width:auto"> Urgent</label>
+    <p><button class="btn p" id="asend">Envoyer à tous</button></p><h2>En cours</h2>` +
+    (L.ann.map(a => `<div class="row"><div><b>${a.urgent ? "Urgent · " : ""}${esc(a.title)}</b><small>${fmt(a.created)}${a.place ? " · " + esc(a.place) : ""}<br>${esc(a.body || "")}</small></div><button class="btn sm d" data-annrm="${a.id}">Retirer</button></div>`).join("") || `<div class="empty">Aucune annonce.</div>`);
+  $("#asend").onclick = () => { if (!$("#at").value.trim()) return toast("Titre requis.", true); act("api/admin/announce", {title: $("#at").value, body: $("#ab").value, place: $("#apl").value, urgent: $("#au").checked}, "Annonce envoyée."); };
+}
+function maintV(m) {
+  const loc = ts => { const d = new Date(ts); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+  m.innerHTML = `<p style="color:var(--mut)">Pendant la maintenance, les applis affichent l'écran « Maintenance programmée ». Les modérateurs passent.</p>
+    <label>Début</label><input id="ms" type="datetime-local" value="${loc(Date.now() + 3600e3)}"><label>Fin</label><input id="me" type="datetime-local" value="${loc(Date.now() + 7200e3)}">
+    <label>Message</label><input id="mm" maxlength="300" placeholder="Témoin est en maintenance."><p><button class="btn p" id="msend">Programmer</button></p><h2>Programmées</h2>` +
+    (L.maint.map(x => `<div class="row"><div><b>${fmt(x.start)} → ${fmt(x.end)}</b><small>${esc(x.message)}</small></div><button class="btn sm d" data-mrm="${x.id}">Annuler</button></div>`).join("") || `<div class="empty">Aucune.</div>`);
+  $("#msend").onclick = () => act("api/admin/maintenance", {start: new Date($("#ms").value).getTime() / 1000, end: new Date($("#me").value).getTime() / 1000, message: $("#mm").value}, "Maintenance programmée.");
+}
+function bansV(m) {
+  m.innerHTML = L.bans.length ? L.bans.map(b => `<div class="row"><div><b>${esc(b.label)}</b><small>${b.kind === "device" ? "Appareil" : "Compte"} · ${b.until ? "jusqu'au " + fmt(b.until) : "définitif"}${b.reason ? " · " + esc(b.reason) : ""}</small></div><button class="btn sm" data-unban="${b.id}">Lever</button></div>`).join("") : `<div class="empty">Personne n'est banni.</div>`;
+}
+async function act(path, body, msg) { try { await api(path, body); toast(msg); } catch (e) { toast(e.message, true); } render(); }
+function bindActions(m) {
+  $$("[data-a]", m).forEach(b => b.onclick = () => {
+    const a = b.dataset.a, id = b.dataset.id, go = body => act(`api/admin/${id}/${a}`, body || {}, {approve: "Publiée.", reject: "Refusée.", hide: "Masquée.", show: "Réaffichée.", delete: "Supprimée."}[a]);
+    if (a === "delete") { if (confirm("Supprimer définitivement la vidéo #" + id + " ?")) go(); }
+    else if (a === "reject") { const n = prompt("Motif pour l'auteur (optionnel) :", ""); if (n !== null) go({note: n}); }
+    else go();
+  });
+  $$("[data-unban]", m).forEach(b => b.onclick = () => act("api/admin/unban", {id: +b.dataset.unban}, "Ban levé."));
+  $$("[data-annrm]", m).forEach(b => b.onclick = () => act("api/admin/announce", {remove: +b.dataset.annrm}, "Annonce retirée."));
+  $$("[data-mrm]", m).forEach(b => b.onclick = () => act("api/admin/maintenance", {remove: +b.dataset.mrm}, "Maintenance annulée."));
+  $$("[data-sigdel]", m).forEach(b => b.onclick = () => act("api/admin/signal-delete", {id: +b.dataset.sigdel}, "Signal supprimé."));
+  $$("[data-ban]", m).forEach(b => b.onclick = () => banDlg(+b.dataset.ban));
+}
+function banDlg(uid) {
+  const d = document.createElement("div"); d.className = "dlg";
+  d.innerHTML = `<div><h3>Bannir le compte n°${uid}</h3><label>Durée</label><select id="bh"><option value="1">1 heure</option><option value="24" selected>24 heures</option><option value="168">7 jours</option><option value="0">Définitif</option></select>
+    <label>Portée</label><select id="bk"><option value="user">Le compte</option><option value="device">Tous ses appareils</option></select><label>Motif (optionnel)</label><input id="br" maxlength="200">
+    <p class="acts"><button class="btn d" id="bok">Bannir</button><button class="btn" id="bno">Annuler</button></p></div>`;
+  document.body.appendChild(d); $("#bno", d).onclick = () => d.remove();
+  $("#bok", d).onclick = async () => { try { const j = await api("api/admin/ban", {user_id: uid, hours: +$("#bh", d).value, kind: $("#bk", d).value, reason: $("#br", d).value}); toast(j.devices ? j.devices + " appareil(s) bloqué(s)." : "Compte suspendu."); } catch (e) { toast(e.message, true); } d.remove(); render(); };
+}
+boot();
+</script>
+</body>
+</html>
