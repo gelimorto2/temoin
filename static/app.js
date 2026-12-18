@@ -926,6 +926,8 @@ function welcome(step = 0) {
       `<div class="ov-btns"><span class="s">${ic("sos", "sm")}SOS</span><span>${ic("pin", "sm")}Signaler</span><span>${ic("bell", "sm")}Alertes</span></div>`],
     ["scale", "Vos droits en 5 minutes", "Juste après, une checklist : avant, pendant et après la manif.",
       `<div class="ov-rights"><span>${ic("check", "sm")}Filmer est permis</span><span>${ic("check", "sm")}Le droit de se taire</span><span>${ic("check", "sm")}Avocat, médecin, un proche</span></div>`],
+    ["users", "Suivez-nous", "On publie les infos utiles avant et pendant les manifs : droits, alertes, nouveautés. Un abonnement, et vous ne ratez rien.",
+      `<div class="ov-ig"><span class="igi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4.2"/><circle cx="17.3" cy="6.7" r="1" fill="currentColor" stroke="none"/></svg></span><div><b>@temoinapp</b><small>Instagram · Témoin</small></div><a class="igf" href="https://instagram.com/temoinapp" target="_blank" rel="noopener">Suivre</a></div>`],
     ["home", "Gardez Témoin sous la main", "Touchez les trois points ⋮ en haut à droite de Témoin, puis « Ajouter à l'écran d'accueil ». Témoin s'ouvrira en un geste, comme une appli.", ""],
   ];
   const [i, t, txt, vis] = S[step];
@@ -2517,6 +2519,7 @@ function aboutView() {
   setView(`<div class="pad"><h2 style="margin:0 0 6px">Témoin</h2>
       <p class="help">Filmer des violences et les partager avec les visages floutés.</p>
       <p class="help">Version actuelle : <b>${HISTORY[0][0]}</b> · ${HISTORY[0][1]}</p>
+      <p class="help">Suivez-nous sur Instagram : <a href="https://instagram.com/temoinapp" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">@temoinapp</a>.</p>
       <p class="help">Le code de Témoin est public : <a href="https://github.com/gelimorto2/temoin" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">github.com/gelimorto2/temoin</a>. Tu peux vérifier qu'on ne garde ni ton nom, ni ton email, ni ton numéro.</p></div>
     <div class="sublabel">Historique des versions</div>
     <div class="pad">${HISTORY.map(([v, date, items], i) => `<details class="acc" ${i ? "" : "open"}><summary>${ic("clock")}Version ${v} · ${date}${ic("chev", "chev")}</summary><ul class="check-list">${items.map(x => `<li>${x}</li>`).join("")}</ul></details>`).join("")}</div>`);
@@ -2653,6 +2656,7 @@ async function accountView() {
         <div class="li">${ic(theme() === "light" ? "sun" : "moon")}<div><b>Thème</b><small>${theme() === "light" ? "Clair" : "Sombre"}</small></div>${themeSeg()}</div>
         <a class="li" href="#/guide?then=%23/account">${ic("spark")}<div><b>Comment marche Témoin</b><small>Le guide en 5 écrans</small></div>${ic("chev", "chev")}</a>
         <a class="li" href="#/reflexes?then=%23/account">${ic("scale")}<div><b>Les bons réflexes</b><small>Checklist des droits et à retenir</small></div>${ic("chev", "chev")}</a>
+        <a class="li" href="https://instagram.com/temoinapp" target="_blank" rel="noopener"><span class="ic igic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4.2"/><circle cx="17.3" cy="6.7" r="1" fill="currentColor" stroke="none"/></svg></span><div><b>Instagram</b><small>@temoinapp · suivez-nous</small></div>${ic("chev", "chev")}</a>
         <button class="li" id="a2hsrow">${ic("home")}<div><b>Ajouter à l'écran d'accueil</b><small>Ouvrir Témoin en un geste, depuis Telegram</small></div>${ic("chev", "chev")}</button>
         ${me.provider === "telegram" && !me.has_login ? `<button class="li" id="mailrow">${ic("lock")}<div><b>Connexion sur le site web</b><small>Email ou pseudo, pour vous connecter sur temoin.eu</small></div>${ic("chev", "chev")}</button>` : ""}
         <button class="li" id="violset">${ic("alert")}<div><b>Vidéos avec violences</b><small>${P.get("showviol", false) ? "Montrées directement" : "Avertissement avant de les montrer"}</small></div>${ic("chev", "chev")}</button>
