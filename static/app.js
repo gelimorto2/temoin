@@ -866,6 +866,7 @@ async function home() {
           <a class="hb pol" href="#/outils" aria-label="Police : vos droits et numéros utiles">${ic("scale")}<span>Police ?</span></a>
         </div>
         <div class="hrow sm hshare">
+          <a class="hb" href="#/amis" id="hamis" aria-label="Amis">${ic("users")}<span>Amis</span></a>
           ${!(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) && AUTH.bot ? `<a class="hb tgb" href="https://t.me/${esc(AUTH.bot)}" target="_blank" rel="noopener" aria-label="Ouvrir Témoin dans Telegram"><svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.4 3.6 2.9 10.7c-1.3.5-1.3 1.2-.2 1.5l4.7 1.5 1.8 5.6c.2.6.4.8.9.8.4 0 .6-.2.9-.4l2.3-2.2 4.7 3.5c.9.5 1.5.2 1.7-.8l3.1-14.6c.3-1.3-.5-1.9-1.4-1.5zM8.5 13.2l9.9-6.2c.5-.3.9-.1.5.2l-8.1 7.3-.3 3.4z"/></svg><span>Telegram</span></a>` : ""}
         </div>
       </div>
@@ -905,6 +906,7 @@ async function home() {
     cleanup.push(() => { view.removeEventListener("touchstart", ts); view.removeEventListener("touchend", te); });
   }
   { const gf = $("#gfill"); if (gf) setTimeout(() => { gf.style.strokeDashoffset = gf.dataset.off; }, 250); }
+  if (me) api("api/friends").then(fr => { const k = fr.friends.filter(x => x.incoming).length, b = $("#hamis span"); if (b && k) b.textContent = "Amis · " + k; }).catch(() => {});
   $("#hsig").onclick = () => openSignal(() => { location.hash = "#/map"; });
   if (window.__go === "signaler") { window.__go = ""; setTimeout(() => $("#hsig") && $("#hsig").click(), 400); }
   const rs = $("#rdvsh"); if (rs) rs.onclick = () => shareTemoin();
@@ -1965,7 +1967,7 @@ function wizard(demoStep) {
         const j = video ? await api(`api/reports/${d.rid}/describe`, {text: d.text, involved: d.involved, tags: d.tags.join(",")})
           : await api("api/ai/describe", {text: d.text, context: ctx});
         if (seq !== wizSeq || !$("#tx") || !$("#sheet").hidden) throw Object.assign(new Error(""), {silent: true});
-        sheet(`<h3>${ic("spark")} Proposition de l'IA</h3><p class="help" style="margin-bottom:10px">${video ? "D'après la vidéo floutée" + (d.text ? " et votre texte" : "") : "D'après votre texte"}. Vérifiez qu'elle dit bien ce que vous avez vu : l'IA peut se tromper.</p>
+        sheet(`<h3>${ic("spark")} Proposition de l'IA</h3><p class="help" style="margin-bottom:10px">${j.degraded ? "L'IA n'a pas pu regarder la vidéo pour l'instant (analyse d'images indisponible) : proposition faite d'après " + (d.text ? "votre texte, " : "") + "la date et le lieu" : video ? "D'après la vidéo floutée" + (d.text ? " et votre texte" : "") : "D'après votre texte"}. Vérifiez qu'elle dit bien ce que vous avez vu : l'IA peut se tromper.</p>
           <div class="suggest">${esc(j.text)}</div><button class="btn primary block" id="use">Utiliser ce texte</button><button class="btn ghost block" id="keep">Garder le mien</button>`,
           (p, close) => { $("#keep", p).onclick = close; $("#use", p).onclick = () => { d.text = j.text; tx.value = j.text; tx.oninput(); close(); toast("Texte remplacé."); }; });
       } catch (e) { if (!e.silent && seq === wizSeq) toast(e.message, "bad"); }
@@ -1985,7 +1987,7 @@ function wizard(demoStep) {
         try {
           const j = await api(`api/reports/${d.rid}/describe`, {text: "", involved: d.involved, tags: d.tags.join(",")}, 120000);
           if (seq !== wizSeq) return;
-          if (!tx.value.trim()) { tx.value = String(j.text).slice(0, 800); tx.dispatchEvent(new Event("input")); d.text = tx.value; buzz(true); toast("Texte de l'IA : vérifiez qu'il est juste, puis continuez."); }
+          if (!tx.value.trim()) { tx.value = String(j.text).slice(0, 800); tx.dispatchEvent(new Event("input")); d.text = tx.value; buzz(true); toast(j.degraded ? "L'IA n'a pas pu regarder la vidéo : la date et le lieu sont notés, complétez ce que vous avez vu." : "Texte de l'IA : vérifiez qu'il est juste, puis continuez."); }
         } catch (e) { if (seq === wizSeq) toast(e.message + " Réessayez, ou écrivez la description.", "bad"); }
         if (seq !== wizSeq) return;
         asking = false; nx.disabled = false; label();
@@ -2475,7 +2477,7 @@ function deleteAccountSheet() {
 }
 // newest first; add a line here with each release
 const HISTORY = [
-  ["0.23", "18 décembre 2026", ["Accueil réorganisé : Filmer et Ajouter en haut, puis Signaler et SOS, puis Prévenir mes amis et Alertes", "Bannière « Rendez-vous le 19 décembre » plus discrète", "Connexion avec un email ou un simple pseudo", "Alertes Telegram près de vos zones, avec un « Mode manifestation »", "Balayez à gauche ou à droite pour changer d'onglet", "Le code est public sur GitHub : vous pouvez vérifier ce que fait Témoin", "Partage sur Telegram, WhatsApp et autres applis, avec un nouveau message", "Légal : numéro de la Legal team ajouté, signalements gardés 1 h"]],
+  ["0.23", "18 décembre 2026", ["Bouton Amis sur l'accueil", "Accueil réorganisé : Filmer et Ajouter en haut, puis Signaler et SOS, puis Prévenir mes amis et Alertes", "Bannière « Rendez-vous le 19 décembre » plus discrète", "Connexion avec un email ou un simple pseudo", "Alertes Telegram près de vos zones, avec un « Mode manifestation »", "Balayez à gauche ou à droite pour changer d'onglet", "Le code est public sur GitHub : vous pouvez vérifier ce que fait Témoin", "Partage sur Telegram, WhatsApp et autres applis, avec un nouveau message", "Légal : numéro de la Legal team ajouté, signalements gardés 1 h"]],
   ["0.22", "16 décembre 2026", ["L'écran de ban s'affiche aussi quand le ban tombe pendant que l'appli est ouverte", "Textes d'aide retirés des écrans de publication : interface plus épurée", "Application signée avec une clé de publication"]],
   ["0.21", "16 décembre 2026", ["Une vidéo choisie dans la galerie part tout de suite sur le serveur : les infos se remplissent ensuite", "Limite de 5 Go de vidéos non publiées par compte", "Conditions d'utilisation à accepter au premier lancement", "Écran de ban avec la durée et « Se déconnecter »", "Protection anti-robots à la connexion et à l'inscription", "Chargement sur les boutons « Me localiser »", "Cases de progression : jaune en attente, croix rouge si refusée", "« Aide-nous à grandir » : un bouton pour inviter vos amis"]],
   ["0.20", "16 décembre 2026", ["Pendant le floutage, la page de la vidéo garde sa carte « Publier » avec la progression dans le bouton", "« Mes vidéos » garde la vignette pendant le traitement", "Icônes dans « Qui est impliqué ? » et dans « Signaler »", "« Signaler » remplace « Urgence » : choisissez quoi signaler, un point reste 20 min sur la carte", "Le SMS à un proche devient une option du signalement"]],
