@@ -1581,3 +1581,12 @@ html,body{overflow:hidden;overscroll-behavior:none;position:fixed;width:100%}
 .dbtn small{color:var(--fg2);font-size:13px;line-height:1.3}
 .dbtn:active{transform:scale(.97)}
 .myvall{width:calc(100% - 32px)}
+
+.storv{margin:18px 16px 0;padding:12px 14px;background:var(--s1);border:1px solid var(--line)}
+.storv>div:first-child{display:flex;justify-content:space-between;align-items:baseline}
+.storv b{font-family:var(--hd);text-transform:uppercase;font-size:17px;letter-spacing:.02em}
+.storv span{font-variant-numeric:tabular-nums;color:var(--fg2);font-size:14px}
+.storv .sbar{height:6px;margin:8px 0 6px;background:rgba(128,128,128,.25)}
+.storv .sbar i{display:block;height:100%;background:#3ccf8e;transition:width .8s cubic-bezier(.16,1,.3,1)}
+.storv.full .sbar i{background:var(--sos)}
+.storv small{color:var(--mut);font-size:12.5px}
