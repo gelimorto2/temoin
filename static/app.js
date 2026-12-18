@@ -1051,7 +1051,7 @@ function openSignal(done) {
   let kind = "";
   sheet(`<h3 class="sos-h">${ic("pin")} Que se passe-t-il ?</h3>
     <p class="help" style="margin-bottom:12px">Touchez ce que vous voyez. Un point anonyme apparaît sur la carte pour les autres témoins pendant ${SIGNAL_MIN} min, puis il disparaît.</p>
-    <div class="chips sigk">${Object.entries(SIGNALS).map(([k, l]) => `<button class="chip" data-k="${k}">${sgIc(k, "sm")}${l}</button>`).join("")}</div>
+    ${sigChips()}
     <button class="btn primary block" id="sigok" disabled>Choisissez ce que vous signalez</button>
     <a class="btn block sos-112" href="tel:112">${ic("phone", "sm")}Appeler le 112</a>
     <button class="btn ghost block" id="sosno">Annuler</button>`, (panel, close) => {
@@ -1589,7 +1589,14 @@ async function liveResumeAll() {
   } catch {}
 }
 
-const SIGNALS = {police: "Police", violence: "Violences", arrest: "Interpellation", fire: "Incendie", accident: "Accident", other: "Autre"};
+const SIGNALS = {police: "Police", violence: "Violences", arrest: "Interpellation", fire: "Incendie", accident: "Accident", other: "Autre", medical: "Aide médicale", medic: "Street medic", gas: "Gaz lacrymogène", help: "Besoin d'aide"};
+const SIG_HELP = ["medical", "medic", "gas", "help"];
+const sigChips = () => {
+  const chip = ([k, l]) => `<button class="chip" data-k="${k}">${sgIc(k, "sm")}${l}</button>`;
+  const all = Object.entries(SIGNALS);
+  return `<div class="sublabel" style="margin:6px 0 8px">Ce que vous voyez</div><div class="chips sigk">${all.filter(([k]) => !SIG_HELP.includes(k)).map(chip).join("")}</div>
+    <div class="sublabel" style="margin:14px 0 8px">Besoin d'aide</div><div class="chips sigk">${all.filter(([k]) => SIG_HELP.includes(k)).map(chip).join("")}</div>`;
+};
 const SIGNAL_MIN = 60;
 function offtopicSheet(id, note) {
   sheet(`<h3 class="sos-h">${ic("alert")} Votre vidéo n'est pas publiée</h3>
@@ -1756,7 +1763,7 @@ function liveView() {
     let kind = "";
     sheet(`<h3 class="sos-h">${ic("pin")} Signaler sur la carte</h3>
       
-      <div class="chips sigk">${Object.entries(SIGNALS).map(([k, l]) => `<button class="chip" data-k="${k}">${sgIc(k, "sm")}${l}</button>`).join("")}</div>
+      ${sigChips()}
       ${pr ? `<label class="sigsms"><input type="checkbox" id="sigsms" checked> Prévenir aussi ${esc(pr.name)} par SMS</label>` : ""}
       <button class="btn primary block" id="sigok" disabled>Choisissez ce que vous signalez</button>
       <a class="btn block sos-112" href="tel:112">${ic("phone", "sm")}Appeler le 112</a>
@@ -2669,25 +2676,25 @@ function emailSheet() {
 const RFX = [
   ["Avant", [
     ["phone", "Téléphone chargé, code activé", "Un code plutôt que l'empreinte ou le visage."],
-    ["pen", "Legal team sur le bras", "07 53 05 25 30, écrit au feutre."],
+    ["pen", "Un nom d'avocat·e sur le bras", "Celui conseillé par la Legal team. En garde à vue, c'est un nom qu'il faut, pas un numéro."],
     ["users", "Un proche prévenu", "Où vous allez, quand vous rentrez."]]],
   ["Pendant", [
     ["rec", "Filmer est permis", "Y compris la police. À distance, en continu."],
     ["eye", "Contrôle : restez calme", "Mains visibles, demandez le motif."]]],
   ["Si on vous arrête", [
-    ["lock", "Ne résistez pas, taisez-vous", "Vous pouvez ne donner que votre identité."],
-    ["user", "Avocat, médecin, un proche", "Demandez-les tout de suite. Relisez avant de signer."]]],
+    ["lock", "« Je n'ai rien à déclarer »", "Ne résistez pas. Donnez seulement votre identité, puis répétez cette phrase."],
+    ["user", "Avocat·e, médecin. Ne signez rien.", "Demandez l'avocat·e dont vous avez le nom (sinon un·e commis·e d'office). Signer n'est pas obligatoire."]]],
   ["Après", [
     ["folder", "Notez tout, gardez vos vidéos", "Blessé·e : certificat médical avec l'ITT."]]],
 ];
 const RFX_KEEP = [
-  'Legal team : <a href="tel:0753052530">07&nbsp;53&nbsp;05&nbsp;25&nbsp;30</a>',
+  'Legal team : <a href="tel:0753052530">07&nbsp;53&nbsp;05&nbsp;25&nbsp;30</a>. À appeler si vous voyez une arrestation, ou si un proche est arrêté. Gardez-le dans le téléphone ou sur papier.',
   'Signaler un abus : Défenseur des droits, <a href="tel:0969390000">09&nbsp;69&nbsp;39&nbsp;00&nbsp;00</a> (appel non surtaxé)',
   'Danger immédiat : <a href="tel:112">112</a>',
 ];
 const RFX_MSG = () => `Les bons réflexes pour la manif ${quand() === "à la prochaine manif" ? "" : quand() + " "}:\n\n` +
   RFX.map(([h, its]) => `${h.toUpperCase()}\n` + its.map(([, t, x]) => `✔️ ${t} : ${x}`).join("\n")).join("\n\n") +
-  "\n\n📞 Legal team : 07 53 05 25 30 · Urgence : 112\n\nLa checklist complète, et tes vidéos à l'abri : " + myLink() + "\nEnvoie-la à ceux qui y vont 🥎";
+  "\n\n📞 Legal team (si tu vois une arrestation ou qu'un proche est arrêté) : 07 53 05 25 30 · Urgence : 112\n\nLa checklist complète, et tes vidéos à l'abri : " + myLink() + "\nEnvoie-la à ceux qui y vont 🥎";
 function reflexesView(then = "#/", first = false) {
   topBar({title: "Les bons réflexes"});
   const ck = P.get("rfx", {}), total = RFX.reduce((n, [, its]) => n + its.length, 0);
@@ -3409,10 +3416,10 @@ function outilsView() {
 
 const FICHES = () => {
   const card = (icon, title, items, open) => `<details class="acc" ${open ? "open" : ""}><summary>${ic(icon)}${title}${ic("chev", "chev")}</summary><ul class="check-list">${items.map(i => `<li>${i}</li>`).join("")}</ul></details>`;
-  return `${card("shield", "Je suis contrôlé·e ou interpellé·e", ["<b>Restez calme</b>, mains visibles, ne touchez pas les agents.", "Donnez votre identité. Vous pouvez demander calmement le motif.", "<b>Ne résistez pas</b>, même si c'est injuste : la rébellion est un délit. Vous contesterez après.", "En garde à vue : demandez <b>un·e avocat·e</b>, <b>un médecin</b>, et de <b>prévenir un proche</b>. Vous pouvez vous taire.", "Retenez l'heure et les numéros <b>RIO</b> (7 chiffres sur l'uniforme)."], true)}
-      ${card("video", "Je vois quelqu'un se faire frapper", ["Votre sécurité d'abord. <b>Filmez à distance</b>, sans gêner, en continu.", "Ne vous interposez pas physiquement.", "Personne blessée : appelez le <b>15</b> ou le <b>112</b>.", "Si un agent veut votre téléphone : vous n'êtes pas obligé·e de le donner, mais <b>ne résistez pas</b> s'il le prend. Notez l'heure et son RIO.", "Après : gardez la vidéo originale et proposez-la à la personne."])}
+  return `${card("shield", "Je suis contrôlé·e ou interpellé·e", ["<b>Restez calme</b>, mains visibles, ne touchez pas les agents.", "Donnez votre identité. Vous pouvez demander calmement le motif.", "<b>Ne résistez pas</b>, même si c'est injuste : la rébellion est un délit. Vous contesterez après.", "Après l'identité : <b>« Je n'ai rien à déclarer »</b>, à chaque question.", "En garde à vue : demandez <b>l'avocat·e dont vous avez le nom</b> (sinon un·e commis·e d'office), <b>un médecin</b>, et de prévenir un proche. <b>Ne signez rien</b> : ce n'est pas obligatoire.", "Retenez l'heure et les numéros <b>RIO</b> (7 chiffres sur l'uniforme)."], true)}
+      ${card("video", "Je vois quelqu'un se faire frapper", ["Votre sécurité d'abord. <b>Filmez à distance</b>, sans gêner, en continu.", "Ne vous interposez pas physiquement.", "Personne blessée : appelez le <b>15</b> ou le <b>112</b>.", "Si un agent veut votre téléphone : vous n'êtes pas obligé·e de le donner, mais <b>ne résistez pas</b> s'il le prend. Notez l'heure et son RIO.", "Une arrestation ? Appelez la <b>Legal team (07 53 05 25 30)</b> : heure, lieu, et le nom si vous le connaissez.", "Après : gardez la vidéo originale et proposez-la à la personne."])}
       ${card("alert", "Je suis blessé·e", ["Urgence : <b>15</b> ou <b>112</b>.", "Allez aux urgences ou chez un médecin <b>dès que possible</b>.", "Demandez un <b>certificat médical</b> qui décrit les blessures et fixe l'<b>ITT</b>.", "Photographiez les blessures avec la date, gardez les vêtements abîmés."])}
-      ${card("users", "Un proche est en garde à vue", ["La garde à vue dure 24 h, renouvelable une fois (plus pour certains faits graves).", "Il ou elle a droit à un·e avocat·e : <b>vous pouvez en désigner un·e</b>.", "Il ou elle a droit à un médecin et à faire prévenir un proche.", "Pour de l'aide : Point-justice <b>30 39</b>."])}`;
+      ${card("users", "Un proche est en garde à vue", ["La garde à vue dure 24 h, renouvelable une fois (plus pour certains faits graves).", "Il ou elle a droit à un·e avocat·e : <b>vous pouvez en désigner un·e</b>.", "Il ou elle a droit à un médecin et à faire prévenir un proche.", "Appelez la <b>Legal team (07 53 05 25 30)</b> : donnez son nom, l'heure et le lieu de l'arrestation.", "Pour de l'aide : Point-justice <b>30 39</b>."])}`;
 };
 function urgenceView() {
   topBar({title: "Urgence", back: true}); P.set("fiches", true);
@@ -3420,13 +3427,21 @@ function urgenceView() {
   setView(`${CALLS(false)}
     ${canLive() ? `<div class="pad" style="margin-top:12px"><a class="btn block" href="#/live" style="background:var(--rec-dim);color:var(--rec-ink)">${ic("rec")}Filmer maintenant</a></div>` : ""}
     <div class="pad" style="margin-top:20px">
-      ${card("shield", "Je suis contrôlé·e ou interpellé·e", ["<b>Restez calme</b>, mains visibles, ne touchez pas les agents.", "Donnez votre identité. Vous pouvez demander calmement le motif.", "<b>Ne résistez pas</b>, même si c'est injuste : la rébellion est un délit. Vous contesterez après.", "En garde à vue : demandez <b>un·e avocat·e</b>, <b>un médecin</b>, et de <b>prévenir un proche</b>. Vous pouvez vous taire.", "Retenez l'heure et les numéros <b>RIO</b> (7 chiffres sur l'uniforme)."], true)}
-      ${card("video", "Je vois quelqu'un se faire frapper", ["Votre sécurité d'abord. <b>Filmez à distance</b>, sans gêner, en continu.", "Ne vous interposez pas physiquement.", "Personne blessée : appelez le <b>15</b> ou le <b>112</b>.", "Si un agent veut votre téléphone : vous n'êtes pas obligé·e de le donner, mais <b>ne résistez pas</b> s'il le prend. Notez l'heure et son RIO.", "Après : gardez la vidéo originale et proposez-la à la personne."])}
+      <div class="sublabel" style="margin:0 0 8px">Aide médicale</div>
+      <button class="btn block" id="sosmed" type="button">${sgIc("medical", "sm")}Signaler un besoin d'aide ou de médic sur la carte</button>
+      <div style="height:10px"></div>
+      ${card("alert", "Quelqu'un est blessé ou saigne", ["Appelez le <b>15</b> (SAMU) ou le <b>112</b> et dites où vous êtes.", "Plaie qui saigne : <b>appuyez fort et sans relâcher</b> avec un tissu propre, sans l'enlever s'il s'imbibe : ajoutez-en un autre par-dessus.", "Personne inconsciente qui respire : couchez-la sur le côté, surveillez sa respiration jusqu'aux secours.", "Ne la déplacez pas si elle s'est plainte du dos ou de la nuque, sauf danger immédiat.", "Cherchez un·e secouriste ou un <b>street medic</b> près de vous : croix sur le brassard, le casque ou le sac."], true)}
+      ${card("alert", "Gaz lacrymogène", ["<b>Ne vous frottez pas les yeux</b> ni le visage.", "Éloignez-vous, <b>face au vent</b>, vers l'air libre.", "Rincez les yeux à l'eau claire ou au sérum physiologique, du coin interne vers l'extérieur, en laissant couler. Retirez les lentilles.", "Changez de vêtements dès que possible, lavez peau et cheveux à l'eau froide.", "Asthmatique : prenez votre traitement. Gêne pour respirer qui ne passe pas : <b>15</b>."])}
+      ${card("alert", "Malaise, chaleur, panique", ["Asseyez-vous ou allongez-vous au frais, desserrez les vêtements.", "Buvez de l'eau par petites gorgées.", "Respirez lentement : inspirez 4 s, expirez 6 s.", "Douleur à la poitrine, confusion, perte de connaissance : <b>15</b> ou <b>112</b>."])}
+      <div class="sublabel" style="margin:18px 0 8px">Droits et police</div>
+      ${card("shield", "Je suis contrôlé·e ou interpellé·e", ["<b>Restez calme</b>, mains visibles, ne touchez pas les agents.", "Donnez votre identité. Vous pouvez demander calmement le motif.", "<b>Ne résistez pas</b>, même si c'est injuste : la rébellion est un délit. Vous contesterez après.", "Après l'identité : <b>« Je n'ai rien à déclarer »</b>, à chaque question.", "En garde à vue : demandez <b>l'avocat·e dont vous avez le nom</b> (sinon un·e commis·e d'office), <b>un médecin</b>, et de prévenir un proche. <b>Ne signez rien</b> : ce n'est pas obligatoire.", "Retenez l'heure et les numéros <b>RIO</b> (7 chiffres sur l'uniforme)."], true)}
+      ${card("video", "Je vois quelqu'un se faire frapper", ["Votre sécurité d'abord. <b>Filmez à distance</b>, sans gêner, en continu.", "Ne vous interposez pas physiquement.", "Personne blessée : appelez le <b>15</b> ou le <b>112</b>.", "Si un agent veut votre téléphone : vous n'êtes pas obligé·e de le donner, mais <b>ne résistez pas</b> s'il le prend. Notez l'heure et son RIO.", "Une arrestation ? Appelez la <b>Legal team (07 53 05 25 30)</b> : heure, lieu, et le nom si vous le connaissez.", "Après : gardez la vidéo originale et proposez-la à la personne."])}
       ${card("alert", "Je suis blessé·e", ["Urgence : <b>15</b> ou <b>112</b>.", "Allez aux urgences ou chez un médecin <b>dès que possible</b>.", "Demandez un <b>certificat médical</b> qui décrit les blessures et fixe l'<b>ITT</b>.", "Photographiez les blessures avec la date, gardez les vêtements abîmés."])}
-      ${card("users", "Un proche est en garde à vue", ["La garde à vue dure 24 h, renouvelable une fois (plus pour certains faits graves).", "Il ou elle a droit à un·e avocat·e : <b>vous pouvez en désigner un·e</b>.", "Il ou elle a droit à un médecin et à faire prévenir un proche.", "Pour de l'aide : Point-justice <b>30 39</b>."])}
+      ${card("users", "Un proche est en garde à vue", ["La garde à vue dure 24 h, renouvelable une fois (plus pour certains faits graves).", "Il ou elle a droit à un·e avocat·e : <b>vous pouvez en désigner un·e</b>.", "Il ou elle a droit à un médecin et à faire prévenir un proche.", "Appelez la <b>Legal team (07 53 05 25 30)</b> : donnez son nom, l'heure et le lieu de l'arrestation.", "Pour de l'aide : Point-justice <b>30 39</b>."])}
     </div>
     <div class="pad" style="margin-top:18px"><a class="btn block" href="#/assistant/urgence">${ic("chat")}Poser une question à l'assistant</a>
       <p class="help" style="text-align:center">Ces fiches marchent sans IA. L'assistant peut se tromper : en danger, appelez d'abord.</p></div><div style="height:24px"></div>`);
+  $("#sosmed").onclick = () => openSignal(() => {});
 }
 
 function assistantView(mode, autoQ, wantSid) {
