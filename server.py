@@ -913,6 +913,39 @@ def frames(rid, kind):
     return out
 
 
+CITIES_SRV = [["Paris", 48.857, 2.352], ["Marseille", 43.296, 5.37], ["Lyon", 45.764, 4.836], ["Toulouse", 43.605, 1.444], ["Nice", 43.71, 7.262], ["Nantes", 47.218, -1.554], ["Montpellier", 43.611, 3.877], ["Strasbourg", 48.573, 7.752], ["Bordeaux", 44.838, -0.579], ["Lille", 50.629, 3.057], ["Rennes", 48.117, -1.678], ["Reims", 49.258, 4.032], ["Toulon", 43.124, 5.928], ["Saint-Étienne", 45.44, 4.387], ["Le Havre", 49.494, 0.108], ["Grenoble", 45.188, 5.724], ["Dijon", 47.322, 5.041], ["Angers", 47.478, -0.563], ["Nîmes", 43.837, 4.36], ["Villeurbanne", 45.772, 4.89], ["Clermont-Ferrand", 45.778, 3.087], ["Le Mans", 48.006, 0.199], ["Aix-en-Provence", 43.529, 5.447], ["Brest", 48.39, -4.486], ["Tours", 47.394, 0.685], ["Amiens", 49.894, 2.296], ["Limoges", 45.834, 1.261], ["Perpignan", 42.699, 2.895], ["Metz", 49.119, 6.176], ["Besançon", 47.238, 6.024], ["Orléans", 47.903, 1.909], ["Rouen", 49.443, 1.099], ["Mulhouse", 47.75, 7.336], ["Caen", 49.183, -0.371], ["Nancy", 48.692, 6.184], ["Avignon", 43.949, 4.806], ["Poitiers", 46.58, 0.34], ["Pau", 43.295, -0.371], ["La Rochelle", 46.16, -1.151], ["Bayonne", 43.493, -1.475], ["Ajaccio", 41.919, 8.739], ["Bastia", 42.697, 9.451], ["Saint-Denis (Réunion)", -20.882, 55.45], ["Fort-de-France", 14.616, -61.059], ["Pointe-à-Pitre", 16.241, -61.533], ["Cayenne", 4.922, -52.313]]
+_JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+_MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
+
+
+def nearest_city(lat, lon, maxkm=30):
+    best = None
+    for n, la, lo in CITIES_SRV:
+        d = math.hypot((lat - la) * 111.0, (lon - lo) * 111.0 * math.cos(math.radians(lat)))
+        if best is None or d < best[0]:
+            best = (d, n)
+    return best[1] if best and best[0] <= maxkm else None
+
+
+def ai_when_where(r):
+    """Where and when the person says it was filmed (their own declaration, not something visible). City level only: no coordinates."""
+    out = []
+    try:
+        ts = r["event_ts"]
+        if ts:
+            from zoneinfo import ZoneInfo
+            from datetime import datetime
+            dt = datetime.fromtimestamp(ts, ZoneInfo("Europe/Paris"))
+            out.append(f"Date et heure déclarées : {_JOURS[dt.weekday()]} {dt.day} {_MOIS[dt.month - 1]} {dt.year}, {dt.hour} h {dt.minute:02d} (heure de Paris)" + (" ; heure approximative" if r["approx"] else ""))
+    except Exception:
+        pass
+    place = (r["place"] or "").strip()
+    city_ = nearest_city(r["lat"], r["lon"]) if r["lat"] is not None and r["lon"] is not None else None
+    if place or city_:
+        out.append("Lieu déclaré : " + ", ".join(x for x in (place, city_) if x))
+    return " ; ".join(out)
+
+
 def review_report(rid):
     """Runs the vision check and stores {ai_json, ai_verdict, ai_text}. Verdict 'indisponible' when the AI can't answer."""
     import ai
@@ -930,7 +963,7 @@ def review_report(rid):
                  "raisons": ["test"] if "AREVOIR" in text else ["Sans rapport avec le sujet (test)."] if "HORSSUJET" in text else []}
         else:
             ctx = (f"Type : {'avec violences' if r['violence'] != 0 else 'vidéo normale (pas de violence annoncée)'} ; "
-                   f"Impliqués : {r['involved']} ; tags : {r['tags']} ; blessé : {r['injured']} ; rôle : {r['role']}")
+                   f"Impliqués : {r['involved']} ; tags : {r['tags']} ; blessé : {r['injured']} ; rôle : {r['role']} ; " + ai_when_where(r))
             a = ai.review(frames(rid, r["media_kind"]), text, ctx)
             a["normal"] = r["violence"] == 0
         v = ai.verdict(a)
@@ -2411,7 +2444,7 @@ class H(BaseHTTPRequestHandler):
             if limited(ip, "aidesc", 12, 3600):
                 return self.send(429, {"error": "Trop de demandes, réessayez dans un moment."})
             import ai
-            ctx = f"Impliqués : {d.get('involved') or r['involved']} ; tags : {d.get('tags') or r['tags']} ; rôle : {r['role']}"
+            ctx = f"Impliqués : {d.get('involved') or r['involved']} ; tags : {d.get('tags') or r['tags']} ; rôle : {r['role']} ; " + ai_when_where(r)
             try:
                 a = ai.review(frames(rid, r["media_kind"]), str(d.get("text") or r["text"] or ""), ctx)
             except Exception as e:
@@ -2691,7 +2724,7 @@ class H(BaseHTTPRequestHandler):
         msgs = d.get("messages") or []
         last = str((msgs[-1] or {}).get("content", "")) if msgs and isinstance(msgs[-1], dict) else ""
         hot = re.search(r"garde à vue|\bgav\b|t[ée]l[ée]phone|portable|code|d[ée]verrouill|d[ée]bloqu|saisi|plainte|d[ée]lai|avocat|"
-                        r"proc[eè]s|tribunal|juge|convoqu|amende|casier|interpell|arrest|perquisi|refus", last, re.I)
+                        r"proc[eè]s|tribunal|juge|convoqu|amende|casier|interpell|arrest|perquisi|refus|\bloi|article|texte|sommation|attroupement|manifest|visage|lbd|force", last, re.I)
         gen = ai.stream(ai.chat_messages(d.get("mode"), msgs), 1000, ai.REWRITE_MODELS if hot else None)
         try:
             first = next(gen)
