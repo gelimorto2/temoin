@@ -1399,3 +1399,11 @@ html,body{overflow:hidden;overscroll-behavior:none;position:fixed;width:100%}
 .li svg.ghic{width:22px;height:22px;flex:none}
 
 #top .ghtop{margin-left:auto;color:var(--mut);opacity:.7}#top .ghtop svg{width:20px;height:20px}#top .ghtop:active{opacity:1}
+
+.recrow{gap:16px}
+.sidecol{display:flex;flex-direction:column;gap:10px;flex:none}
+.recrow .mini{width:66px;height:66px;font-size:12px;gap:1px;border-width:2px}
+.recrow .mini .ic{width:20px;height:20px}
+.recrow .homesos.mini{font-size:15px}
+.recrow .homeup{align-self:center;text-decoration:none}
+@media (max-width:380px){.recrow{gap:10px}.recrow .mini{width:58px;height:58px;font-size:11px}}

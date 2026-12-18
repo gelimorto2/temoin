@@ -825,9 +825,12 @@ async function home() {
   if (me) try { mine = (await api("api/mine")).reports.slice(0, 3); } catch {}
   setView(`${rdvCard()}<div class="hrec">
       <div class="recrow">
-        <a class="homesos" href="#/urgence" aria-label="Urgence">${ic("sos")}<span>SOS</span></a>
+        <div class="sidecol">
+          <a class="homesos mini" href="#/urgence" aria-label="Urgence">${ic("sos")}<span>SOS</span></a>
+          <button class="homesig mini" id="hsig" aria-label="Signaler sur la carte">${ic("pin")}<span>Signaler</span></button>
+        </div>
         <a class="recbig" href="${live ? "#/live" : "#/new"}" aria-label="Filmer"><i></i></a>
-        <button class="homesig" id="hsig" aria-label="Signaler sur la carte">${ic("pin")}<span>Signaler</span></button>
+        <a class="homesig homeup mini" href="#/new" aria-label="Ajouter une vidéo déjà filmée"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 15v5h16v-5"/></svg><span>Ajouter</span></a>
       </div>
       <b>Filmer</b>
       <p>${!live ? "Le direct a besoin de l'appli Témoin. Ici, ajoutez une vidéo déjà filmée."
@@ -838,7 +841,6 @@ async function home() {
     </div>
     <div class="list">
       <a class="li" href="#/outils">${ic("scale")}<div><b>Que faire face à la police</b><small>Vos droits, numéros utiles</small></div>${ic("chev", "chev")}</a>
-      <a class="li" href="#/new">${ic("plus")}<div><b>Ajouter une vidéo déjà filmée</b></div>${ic("chev", "chev")}</a>
       <div class="li growli">${ic("heart")}<div><b>Aidez-nous à grandir</b><small>Plus de témoins, plus d'angles : partagez maintenant.</small></div><button class="btn primary" id="grow" style="width:auto;flex:none;padding:0 14px;min-height:40px">${ic("share", "sm")}Partager</button></div>
       ${!(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) && AUTH.bot ? `<a class="li" href="https://t.me/${esc(AUTH.bot)}" target="_blank" rel="noopener">${ic("chat")}<div><b>Bot Telegram disponible</b><small>@${esc(AUTH.bot)} : ouvrez Témoin directement dans Telegram</small></div>${ic("chev", "chev")}</a>` : ""}
     </div>
