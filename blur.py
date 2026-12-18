@@ -173,6 +173,10 @@ def _frames(src, W, H):
         p.wait()
 
 
+# voice pitch raised by 1 %, same duration (resampled to a fixed rate first so the factor is exact)
+AUDIO_AF = "aresample=48000,asetrate=48480,aresample=48000,atempo=0.990099"
+
+
 def process_video(src, out_mp4, faces):
     with tempfile.TemporaryDirectory() as td:
         one = os.path.join(td, "one.png")
@@ -190,7 +194,7 @@ def process_video(src, out_mp4, faces):
         ff = subprocess.Popen(
             ["ffmpeg", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
              "-t", str(MAX_SECONDS), "-i", src, "-map", "0:v", "-map", "1:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
-             "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-map_metadata", "-1", "-c:a", "aac", "-b:a", "96k", "-shortest", out_mp4],
+             "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-map_metadata", "-1", "-af", AUDIO_AF, "-c:a", "aac", "-b:a", "96k", "-shortest", out_mp4],
             stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
         i = 0
         try:
