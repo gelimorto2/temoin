@@ -191,6 +191,26 @@ Réponds UNIQUEMENT par un objet JSON avec exactement ces clés :
 YN = {"oui", "non", "incertain", "partiellement"}
 
 
+# Backup image model (Groq) used only when the NVIDIA one fails. It receives the same already-blurred frames, nothing else.
+# Turn off with WB_VISION_FALLBACK=0.
+GROQ_KEY_FILE = os.environ.get("WB_GROQ_KEY_FILE", str(Path(__file__).parent / ".groq-key"))
+GROQ_VISION = os.environ.get("WB_GROQ_VISION_MODEL", "qwen/qwen3.8-27b")
+
+
+def vision_fallback(msgs):
+    if os.environ.get("WB_VISION_FALLBACK", "1") == "0":
+        raise RuntimeError("fallback disabled")
+    gk = Path(GROQ_KEY_FILE).read_text().strip()
+    body = json.dumps({"model": GROQ_VISION, "temperature": 0.1, "max_tokens": 900,
+                       "response_format": {"type": "json_object"}, "messages": msgs}).encode()
+    req = urllib.request.Request("https://api.groq.com/openai/v1/chat/completions", data=body,
+                                 headers={"Authorization": "Bearer " + gk, "Content-Type": "application/json", "User-Agent": "temoin-test/0.1"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        out = json.load(r)["choices"][0]["message"]["content"] or ""
+    print("[ai] vision: NVIDIA down, answered by the backup", flush=True)
+    return out
+
+
 def review(jpegs, text, context):
     """Returns the normalized review dict. Raises on API failure."""
     import base64
@@ -199,22 +219,31 @@ def review(jpegs, text, context):
         raise RuntimeError("no NVIDIA NIM key")
     content = [{"type": "text", "text": f"Texte de la personne : {scrub(text[:800]) or '(vide)'}\nInfos saisies : {scrub(context[:300])}"}]
     content += [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(b).decode()}} for b in jpegs[:3]]
+    msgs = [{"role": "system", "content": REVIEW}, {"role": "user", "content": content}]
     body = json.dumps({"model": VISION_MODEL, "temperature": 0.1, "max_tokens": 900,
-                       "response_format": {"type": "json_object"}, **NO_THINK,
-                       "messages": [{"role": "system", "content": REVIEW}, {"role": "user", "content": content}]}).encode()
+                       "response_format": {"type": "json_object"}, **NO_THINK, "messages": msgs}).encode()
     req = urllib.request.Request(URL, data=body, headers={"Authorization": "Bearer " + k, "Content-Type": "application/json",
                                                           "User-Agent": "temoin-test/0.1"})
-    for attempt in range(3):
+    try:
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(req, timeout=60) as r:
+                    out = json.load(r)["choices"][0]["message"]["content"] or ""
+                break
+            except urllib.error.HTTPError as e:
+                wait = float(e.headers.get("retry-after") or 5)
+                if e.code == 503 and b"content safety" in (e.read() or b""):
+                    raise   # the provider's image filter is down: retrying is pointless, use the backup now
+                if e.code in (429, 500, 502, 503) and attempt < 2 and wait <= 20:
+                    time.sleep(wait + 0.5)
+                    continue
+                raise
+    except Exception as first:
         try:
-            with urllib.request.urlopen(req, timeout=60) as r:
-                out = json.load(r)["choices"][0]["message"]["content"] or ""
-            break
-        except urllib.error.HTTPError as e:
-            wait = float(e.headers.get("retry-after") or 5)
-            if e.code in (429, 500, 502, 503) and attempt < 2 and wait <= 20:
-                time.sleep(wait + 0.5)
-                continue
-            raise
+            out = vision_fallback(msgs)
+        except Exception as second:
+            print(f"[ai] vision fallback failed: {type(second).__name__} {str(second)[:80]}", flush=True)
+            raise first
     m = re.search(r"\{.*\}", out, re.S)
     a = json.loads(m.group(0) if m else out)
     g = lambda k_, d="incertain": str(a.get(k_, d)).strip().lower() if str(a.get(k_, d)).strip().lower() in YN else d
