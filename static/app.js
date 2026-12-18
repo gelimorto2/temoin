@@ -816,12 +816,21 @@ function rdvText() {
   return `Dans ${h ? h + " h " : ""}${m % 60} min. Préparez-vous : batterie chargée, une zone suivie, les alertes activées.`;
 }
 const rdvCard = () => new Date() < RDV_END ? `<div class="rdv19 slim"><b>Rendez-vous le 19 décembre</b><span id="rdvt">${rdvText()}</span></div>` : "";
+const GOALS = [200, 500, 1000, 2500, 5000];
+function growBanner(n) {
+  const goal = GOALS.find(g => (n || 0) < g) || GOALS[GOALS.length - 1], C = 213.63;
+  const ring = n == null ? "" : `<div class="gring"><svg viewBox="0 0 80 80" aria-hidden="true"><circle class="rb" cx="40" cy="40" r="34"/><circle class="rf" id="gfill" cx="40" cy="40" r="34" stroke-dasharray="${C}" stroke-dashoffset="${C}" data-off="${(C * (1 - Math.min(n / goal, 1))).toFixed(1)}"/></svg><b>${n}</b></div>`;
+  return `<div class="growban">${ring}<div class="gt"><b>Objectif : ${goal} témoins</b><span>${n == null ? "Plus on est, plus les images sont solides." : (goal - n) + " de plus et les images sont plus solides."}</span></div>
+    <button class="hb share inv" id="rdvsh" type="button" aria-label="Inviter ses amis">${ic("share")}<span>Inviter</span></button></div>`;
+}
 async function home() {
   if (!P.get("onb2", false)) return location.hash = "#/bienvenue";
   setTop(`<h1>Filmer</h1><a class="iconbtn ghtop" href="https://github.com/gelimorto2/temoin" target="_blank" rel="noopener" aria-label="Code ouvert sur GitHub" title="Code ouvert : vérifie-le sur GitHub"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 0-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2 0-.4-.5-1.6.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/></svg></a>`);
   const live = canLive(), pr = P.get("proche", null);
   let mine = [];
   if (me) try { mine = (await api("api/mine")).reports.slice(0, 3); } catch {}
+  let comm = null;
+  if (me) try { comm = (await api("api/community")).n; } catch {}
   setView(`<div class="pane" id="paneA">${rdvCard()}<div class="hrec">
       <div class="hbtns">
         <div class="hrow">
@@ -836,11 +845,10 @@ async function home() {
           <button class="hb" id="hsig" aria-label="Signaler sur la carte">${ic("pin")}<span>Signaler</span></button>
         </div>
         <div class="hrow sm hshare">
-          <button class="hb share" id="rdvsh" aria-label="Prévenir mes amis">${ic("share")}<span>Partager</span></button>
           <a class="hb" href="#/zones" aria-label="Alertes">${ic("bell")}<span>Alertes</span></a>
+          <a class="hb pol" href="#/outils" aria-label="Police : vos droits et numéros utiles">${ic("scale")}<span>Police ?</span></a>
         </div>
         <div class="hrow sm hshare">
-          <a class="hb" href="#/outils" aria-label="Police : vos droits et numéros utiles">${ic("scale")}<span>Police ?</span></a>
           ${!(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) && AUTH.bot ? `<a class="hb tgb" href="https://t.me/${esc(AUTH.bot)}" target="_blank" rel="noopener" aria-label="Ouvrir Témoin dans Telegram"><svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.4 3.6 2.9 10.7c-1.3.5-1.3 1.2-.2 1.5l4.7 1.5 1.8 5.6c.2.6.4.8.9.8.4 0 .6-.2.9-.4l2.3-2.2 4.7 3.5c.9.5 1.5.2 1.7-.8l3.1-14.6c.3-1.3-.5-1.9-1.4-1.5zM8.5 13.2l9.9-6.2c.5-.3.9-.1.5.2l-8.1 7.3-.3 3.4z"/></svg><span>Telegram</span></a>` : ""}
         </div>
       </div>
@@ -849,6 +857,7 @@ async function home() {
       ${live && !me ? `<a class="warnbox" href="#/login"><b>Non connecté·e</b><span>Sans compte, la vidéo reste sur ce téléphone et n'est pas sauvegardée.</span><u>Se connecter</u></a>` : ""}
       ${me ? `<button class="lnk sm" id="setp">${pr ? "Proche prévenu en un geste : " + esc(pr.name) : "Choisir un proche à prévenir"}</button>` : ""}
     </div>
+    ${me ? growBanner(comm) : ""}
     ${mine.length ? `<button class="vsw" id="vgo" type="button">Vos vidéos ${ic("chev", "vdc")}</button>` : ""}</div>
     ${mine.length ? `<div class="pane" id="paneB" hidden><button class="vsw up" id="vback" type="button">${ic("chev", "vdc")} Filmer</button><div class="subh" id="myvids">Mes vidéos<a href="#/dossiers">Tout voir</a></div><div class="vlist">${mine.map(vidRow).join("")}</div></div>` : ""}`);
   if (mine.length) {
@@ -867,6 +876,7 @@ async function home() {
     view.addEventListener("touchstart", ts, {passive: true}); view.addEventListener("touchend", te, {passive: true});
     cleanup.push(() => { view.removeEventListener("touchstart", ts); view.removeEventListener("touchend", te); });
   }
+  { const gf = $("#gfill"); if (gf) setTimeout(() => { gf.style.strokeDashoffset = gf.dataset.off; }, 250); }
   $("#hsig").onclick = () => openSignal(() => { location.hash = "#/map"; });
   if (window.__go === "signaler") { window.__go = ""; setTimeout(() => $("#hsig") && $("#hsig").click(), 400); }
   const rs = $("#rdvsh"); if (rs) rs.onclick = () => shareTemoin();

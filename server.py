@@ -1450,6 +1450,10 @@ class H(BaseHTTPRequestHandler):
                 d = self.thread_summary(c, t, me)
                 d["messages"] = [{"id": x["id"], "mine": x["sender_id"] == me["id"], "body": x["body"], "created": x["created"]} for x in msgs]
             return self.send(200, d)
+        if p == "/api/community":
+            with db() as c:
+                n = c.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            return self.send(200, {"n": int(n)})
         if p == "/api/mine":
             if not me:
                 return self.send(401, {"error": "login"})

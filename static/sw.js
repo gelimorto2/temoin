@@ -1,7 +1,7 @@
 // Témoin: keeps the app's own files on the phone so it still opens (and can record) with no network or a dead server.
 // Network first, so a deploy is picked up at once; the copy is only used when the network or the server fails.
 // Never caches /api, videos or originals.
-const CACHE = "temoin-shell-v47";
+const CACHE = "temoin-shell-v48";
 const SHELL = ["./", "app.js", "style.css", "vendor/leaflet/leaflet.css", "vendor/leaflet/leaflet.js",
   "vendor/markercluster/MarkerCluster.css", "vendor/markercluster/leaflet.markercluster.js", "vendor/leaflet-heat.js", "vendor/qrcode.js",
   "fonts/barlow-condensed-600.woff2", "fonts/barlow-condensed-700.woff2", "icons/favicon.svg", "icons/icon-192.png"];
