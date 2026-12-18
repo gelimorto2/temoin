@@ -840,7 +840,7 @@ function growBanner(n) {
 }
 async function home() {
   if (!P.get("onb2", false)) return location.hash = "#/bienvenue";
-  setTop(`<h1>Filmer</h1>${me ? `<a class="iconbtn ib hbell" href="#/inbox" aria-label="Alertes et messages">${ic("bell")}<i class="badge" data-badge ${unread ? "" : "hidden"}>${unread > 9 ? "9+" : unread || ""}</i></a>` : ""}<a class="iconbtn ghtop" href="https://github.com/gelimorto2/temoin" target="_blank" rel="noopener" aria-label="Code ouvert sur GitHub" title="Code ouvert : vérifie-le sur GitHub"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 0-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2 0-.4-.5-1.6.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/></svg></a>`);
+  setTop(`<h1>Filmer</h1>${me ? `<a class="iconbtn ib hbell" href="#/amis" id="hamis" aria-label="Amis : ajouter un ami">${ic("users")}<i class="badge" id="hamisb" hidden></i></a><a class="iconbtn ib hbell2" href="#/inbox" aria-label="Alertes et messages">${ic("bell")}<i class="badge" data-badge ${unread ? "" : "hidden"}>${unread > 9 ? "9+" : unread || ""}</i></a>` : ""}<a class="iconbtn ghtop" href="https://github.com/gelimorto2/temoin" target="_blank" rel="noopener" aria-label="Code ouvert sur GitHub" title="Code ouvert : vérifie-le sur GitHub"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 0-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2 0-.4-.5-1.6.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/></svg></a>`);
   const live = canLive(), pr = P.get("proche", null);
   let mine = [];
   let allv = [], stor = null;
@@ -866,12 +866,9 @@ async function home() {
           <a class="hb pol" href="#/outils" aria-label="Police : vos droits et numéros utiles">${ic("scale")}<span>Police ?</span></a>
         </div>
         <div class="hrow sm hshare">
-          <a class="hb" href="#/amis" id="hamis" aria-label="Amis">${ic("users")}<span>Amis</span></a>
           ${!(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) && AUTH.bot ? `<a class="hb tgb" href="https://t.me/${esc(AUTH.bot)}" target="_blank" rel="noopener" aria-label="Ouvrir Témoin dans Telegram"><svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.4 3.6 2.9 10.7c-1.3.5-1.3 1.2-.2 1.5l4.7 1.5 1.8 5.6c.2.6.4.8.9.8.4 0 .6-.2.9-.4l2.3-2.2 4.7 3.5c.9.5 1.5.2 1.7-.8l3.1-14.6c.3-1.3-.5-1.9-1.4-1.5zM8.5 13.2l9.9-6.2c.5-.3.9-.1.5.2l-8.1 7.3-.3 3.4z"/></svg><span>Telegram</span></a>` : ""}
         </div>
       </div>
-      ${me ? `<form class="askbox" id="hfadd" style="margin:14px 0 0"><input class="input" id="hfcode" maxlength="12" autocapitalize="characters" placeholder="Ajouter un ami : son code (8 caractères)" autocomplete="off"><button class="send" aria-label="Ajouter un ami">${ic("plus")}</button></form>
-      <p class="help" id="hfmycode" style="margin:6px 2px 0" hidden></p>` : ""}
       ${mine.length ? `<button class="vsw" id="vgo" type="button">Vos vidéos ${ic("chev", "vdc")}</button>` : ""}
       ${!live || !me ? `<p>${!live ? "Le direct a besoin de l'appli Témoin. Ici, ajoutez une vidéo déjà filmée."
         : "Filmez maintenant, partez après."}</p>` : ""}
@@ -919,15 +916,8 @@ async function home() {
   { const gf = $("#gfill"); if (gf) setTimeout(() => { gf.style.strokeDashoffset = gf.dataset.off; }, 250); }
   if (me) {
     api("api/friends").then(fr => {
-      const k = fr.friends.filter(x => x.incoming).length, b = $("#hamis span"); if (b && k) b.textContent = "Amis · " + k;
-      const mc = $("#hfmycode");
-      if (mc && fr.code) { mc.innerHTML = `Mon code ami : <b>${esc(fr.code)}</b> · <a href="#" id="hcpy">Copier</a>`; mc.hidden = false;
-        $("#hcpy").onclick = async e => { e.preventDefault(); try { await copyText(fr.code); toast("Copié."); } catch {} }; }
+      const k = fr.friends.filter(x => x.incoming).length, b = $("#hamisb"); if (b && k) { b.textContent = k > 9 ? "9+" : k; b.hidden = false; }
     }).catch(() => {});
-    const hf = $("#hfadd");
-    if (hf) hf.onsubmit = async e => { e.preventDefault(); const v = $("#hfcode").value.trim(); if (!v) return;
-      try { const j = await api("api/friends/add", {code: v}); toast(j.status === "ok" ? "Vous êtes maintenant amis." : "Demande envoyée."); $("#hfcode").value = ""; }
-      catch (x) { toast(x.message, "bad"); } };
   }
   $("#hsig").onclick = () => openSignal(() => { location.hash = "#/map"; });
   const hf = $("#hfile");

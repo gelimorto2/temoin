@@ -14,6 +14,7 @@ import numpy as np
 
 MODEL = str(Path(__file__).parent / "models" / "yunet.onnx")
 MAX_SIDE = 1280
+VID_SIDE = 1280      # videos: output long side (photos keep MAX_SIDE)
 MAX_SECONDS = 180
 FPS = 30
 SMOOTH = 5          # frames either side
@@ -123,6 +124,10 @@ SCALE_VF = ("scale='trunc(iw*if(gt(sar,0),sar,1)/2)*2':'ih',setsar=1,"
             f"scale='if(gt(iw,ih),min({MAX_SIDE},iw),-2)':'if(gt(iw,ih),-2,min({MAX_SIDE},ih))'")
 
 
+SCALE_VF_VID = ("scale='trunc(iw*if(gt(sar,0),sar,1)/2)*2':'ih',setsar=1,"
+                f"scale='if(gt(iw,ih),min({VID_SIDE},iw),-2)':'if(gt(iw,ih),-2,min({VID_SIDE},ih))'")
+
+
 def process_image(src, out_jpg, faces):
     with tempfile.TemporaryDirectory() as td:
         norm = os.path.join(td, "n.png")
@@ -144,37 +149,46 @@ def process_image(src, out_jpg, faces):
     return len(boxes)
 
 
+def _frames(src, W, H):
+    """Decode src through the video filter into raw BGR frames (same filter for both passes, so same frame count)."""
+    p = subprocess.Popen(["ffmpeg", "-v", "error", "-t", str(MAX_SECONDS), "-i", src, "-vf", SCALE_VF_VID, "-r", str(FPS),
+                          "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    size = W * H * 3
+    try:
+        while True:
+            buf = p.stdout.read(size)
+            if len(buf) < size:
+                break
+            yield np.frombuffer(buf, np.uint8).reshape(H, W, 3).copy()
+    finally:
+        p.stdout.close()
+        p.kill()
+        p.wait()
+
+
 def process_video(src, out_mp4, faces):
     with tempfile.TemporaryDirectory() as td:
-        norm = os.path.join(td, "norm.mp4")
-        _run(["ffmpeg", "-y", "-t", str(MAX_SECONDS), "-i", src, "-vf", SCALE_VF + ",format=yuv420p",
-              "-r", str(FPS), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18",
-              "-c:a", "aac", "-b:a", "96k", "-map_metadata", "-1", norm])
-        cap = cv2.VideoCapture(norm)
-        W, H = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        if not W or not H:
+        one = os.path.join(td, "one.png")
+        _run(["ffmpeg", "-y", "-i", src, "-vf", SCALE_VF_VID, "-frames:v", "1", one])
+        im = cv2.imread(one)
+        if im is None:
             raise ValueError("cannot decode video")
+        H, W = im.shape[:2]
         per = []
-        while True:
-            ok, fr = cap.read()
-            if not ok:
-                break
+        for fr in _frames(src, W, H):
             per.append(faces.find_fast(fr) if len(per) % STRIDE == 0 else None)
-        cap.release()
         n = len(per)
         if n == 0:
             raise ValueError("no frames")
-        cap = cv2.VideoCapture(norm)
         ff = subprocess.Popen(
             ["ffmpeg", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
-             "-i", norm, "-map", "0:v", "-map", "1:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
-             "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-map_metadata", "-1", "-c:a", "copy", "-shortest", out_mp4],
+             "-t", str(MAX_SECONDS), "-i", src, "-map", "0:v", "-map", "1:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+             "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-map_metadata", "-1", "-c:a", "aac", "-b:a", "96k", "-shortest", out_mp4],
             stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
         i = 0
         try:
-            while True:
-                ok, fr = cap.read()
-                if not ok:
+            for fr in _frames(src, W, H):
+                if i >= n:
                     break
                 w = SMOOTH + STRIDE - 1
                 near = [b for j in range(max(0, i - w), min(n, i + w + 1)) for b in (per[j] or ())]
@@ -185,7 +199,6 @@ def process_video(src, out_mp4, faces):
         finally:
             ff.stdin.close()
             rc = ff.wait()
-        cap.release()
         if rc != 0 or not os.path.exists(out_mp4) or os.path.getsize(out_mp4) == 0:
             raise RuntimeError("encode failed")
         return sum(len(p) for p in per if p)

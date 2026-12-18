@@ -1655,3 +1655,5 @@ label.hb{cursor:pointer}
 .myvmode button .ic{width:16px;height:16px}
 .myvmode button.on{background:var(--fg);color:var(--bg)}
 .myvl{margin:0}
+
+#top .hbell{margin-left:auto}#top .hbell+.hbell2{margin-left:0}#top .hbell2+.ghtop{margin-left:4px}#top .hbell+.hbell2,#top .hbell~.ghtop{margin-left:0}
