@@ -694,6 +694,15 @@ const shortDate = ts => {
   const days = Math.round((new Date(now.toDateString()) - new Date(d.toDateString())) / 864e5);
   return days === 0 ? `Aujourd'hui, ${hm2}` : days === 1 ? `Hier, ${hm2}` : `${d.toLocaleDateString("fr-FR", {day: "numeric", month: "short"})}, ${hm2}`;
 };
+const vidCard = r => {
+  const st = STATUS[r.status] || [r.status, ""], thumb = ["review", "published", "moderation", "rejected"].includes(r.status);
+  const img = thumb ? `<img src="${r.blurred === false && r.pthumb ? "pthumb/" : "thumb/"}${r.id}" alt="" loading="lazy">` : r.pthumb && ["processing", "failed"].includes(r.status) ? `<img src="pthumb/${r.id}" alt="" loading="lazy">` : `<span class="ph">${ic(r.status === "failed" ? "alert" : "video")}</span>`;
+  const safe = ["review", "processing"].includes(r.status);
+  const cls = r.status === "published" ? "pub" : safe ? "ok" : ["failed", "awaiting_media", "rejected"].includes(r.status) ? "bad" : "";
+  const lab = r.status === "published" ? "Public" : safe ? "À l'abri" : st[0];
+  return `<a class="vc" href="#/report/${r.id}"><div class="vct">${img}<span class="vcs ${cls}">${safe ? '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 19a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5 4.75 4.75 0 0 1 17.5 19z"/><rect x="8.3" y="11.7" width="5" height="4"/><path d="M13.3 13.1 16 11.9v3.2l-2.7-1.2z"/></svg>' : ""}${esc(lab)}</span>${r.duration ? `<span class="vcd">${mmss(r.duration)}</span>` : ""}</div>
+    <div class="vcm"><b>${r.lat == null ? "Lieu à compléter" : esc(whereTxt(r))}</b><small>${esc(shortDate(r.event_ts))}</small></div></a>`;
+};
 const vidRow = r => {
   const st = STATUS[r.status] || [r.status, ""], thumb = ["review", "published", "moderation", "rejected"].includes(r.status);
   return `<a class="vrow" href="#/report/${r.id}">${thumb ? `<img src="${r.blurred === false && r.pthumb ? "pthumb/" : "thumb/"}${r.id}" alt="" loading="lazy">` : r.pthumb && ["processing", "failed"].includes(r.status) ? `<img src="pthumb/${r.id}" alt="" loading="lazy">` : `<span class="ph">${ic(r.status === "failed" ? "alert" : "video", "sm")}</span>`}
@@ -828,7 +837,8 @@ async function home() {
   setTop(`<h1>Filmer</h1><a class="iconbtn ghtop" href="https://github.com/gelimorto2/temoin" target="_blank" rel="noopener" aria-label="Code ouvert sur GitHub" title="Code ouvert : vérifie-le sur GitHub"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 0-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2 0-.4-.5-1.6.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/></svg></a>`);
   const live = canLive(), pr = P.get("proche", null);
   let mine = [];
-  if (me) try { mine = (await api("api/mine")).reports.slice(0, 3); } catch {}
+  let allv = [];
+  if (me) try { allv = (await api("api/mine")).reports; mine = allv.slice(0, 6); } catch {}
   let comm = null;
   if (me) try { comm = (await api("api/community")).n; } catch {}
   setView(`<div class="pane" id="paneA">${me ? growBanner(comm) : rdvCard()}<div class="hrec">
@@ -852,13 +862,13 @@ async function home() {
           ${!(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) && AUTH.bot ? `<a class="hb tgb" href="https://t.me/${esc(AUTH.bot)}" target="_blank" rel="noopener" aria-label="Ouvrir Témoin dans Telegram"><svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.4 3.6 2.9 10.7c-1.3.5-1.3 1.2-.2 1.5l4.7 1.5 1.8 5.6c.2.6.4.8.9.8.4 0 .6-.2.9-.4l2.3-2.2 4.7 3.5c.9.5 1.5.2 1.7-.8l3.1-14.6c.3-1.3-.5-1.9-1.4-1.5zM8.5 13.2l9.9-6.2c.5-.3.9-.1.5.2l-8.1 7.3-.3 3.4z"/></svg><span>Telegram</span></a>` : ""}
         </div>
       </div>
+      ${mine.length ? `<button class="vsw" id="vgo" type="button">Vos vidéos ${ic("chev", "vdc")}</button>` : ""}
       ${!live || !me ? `<p>${!live ? "Le direct a besoin de l'appli Témoin. Ici, ajoutez une vidéo déjà filmée."
         : "Filmez maintenant, partez après."}</p>` : ""}
       ${live && !me ? `<a class="warnbox" href="#/login"><b>Non connecté·e</b><span>Sans compte, la vidéo reste sur ce téléphone et n'est pas sauvegardée.</span><u>Se connecter</u></a>` : ""}
       ${me ? `<button class="lnk sm" id="setp">${pr ? "Proche prévenu en un geste : " + esc(pr.name) : "Choisir un proche à prévenir"}</button>` : ""}
-    </div>
-    ${mine.length ? `<button class="vsw" id="vgo" type="button">Vos vidéos ${ic("chev", "vdc")}</button>` : ""}</div>
-    ${mine.length ? `<div class="pane" id="paneB" hidden><button class="vsw up" id="vback" type="button">${ic("chev", "vdc")} Filmer</button><div class="subh" id="myvids">Mes vidéos<a href="#/dossiers">Tout voir</a></div><div class="vlist">${mine.map(vidRow).join("")}</div></div>` : ""}`);
+    </div></div>
+    ${mine.length ? `<div class="pane" id="paneB" hidden><button class="vsw up" id="vback" type="button">${ic("chev", "vdc")} Filmer</button><div class="myvh"><h2>Mes vidéos</h2><span>${allv.length} à l'abri${allv.filter(r => r.status === "published").length ? ` · ${allv.filter(r => r.status === "published").length} publique${allv.filter(r => r.status === "published").length > 1 ? "s" : ""}` : ""}</span></div><div class="myvg">${mine.map(vidCard).join("")}</div><a class="btn block myvall" href="#/dossiers">${ic("folder", "sm")}Tout voir${allv.length > mine.length ? ` (${allv.length})` : ""}</a></div>` : ""}`);
   if (mine.length) {
     const A = $("#paneA"), B = $("#paneB");
     let busy = false;
@@ -2557,25 +2567,18 @@ function emailSheet() {
   });
 }
 const RFX = [
-  ["Avant de partir", [
-    ["phone", "Téléphone chargé", "Batterie pleine, et une batterie externe si vous pouvez."],
-    ["lock", "Un code pour déverrouiller", "Un code plutôt que l'empreinte ou le visage."],
-    ["pen", "La Legal team sur le bras", "Écrivez 07 53 05 25 30 au feutre : même sans téléphone, vous l'aurez."],
-    ["users", "Un proche prévenu", "Dites-lui où vous allez et quand vous pensez rentrer."],
-    ["doc", "Une pièce d'identité", "Elle évite une vérification d'identité, qui peut durer jusqu'à 4 heures."]]],
+  ["Avant", [
+    ["phone", "Téléphone chargé, code activé", "Un code plutôt que l'empreinte ou le visage."],
+    ["pen", "Legal team sur le bras", "07 53 05 25 30, écrit au feutre."],
+    ["users", "Un proche prévenu", "Où vous allez, quand vous rentrez."]]],
   ["Pendant", [
-    ["rec", "Filmer est permis", "Dans l'espace public, vous pouvez filmer, y compris la police. Filmez à distance, en continu."],
-    ["users", "Restez groupé·es", "Gardez un œil sur vos ami·es et repérez les sorties."],
-    ["eye", "Contrôle d'identité", "Restez calme, mains visibles, et demandez le motif."]]],
-  ["Si vous êtes interpellé·e", [
-    ["shield", "Ne résistez pas", "Même si c'est injuste : vous contesterez après."],
-    ["lock", "Le droit de se taire", "En garde à vue, vous pouvez ne rien dire d'autre que votre identité."],
-    ["user", "Avocat, médecin, un proche", "Demandez-les dès le début de la garde à vue : c'est votre droit."],
-    ["doc", "Relisez avant de signer", "Vous pouvez refuser de signer un procès-verbal avec lequel vous n'êtes pas d'accord."]]],
+    ["rec", "Filmer est permis", "Y compris la police. À distance, en continu."],
+    ["eye", "Contrôle : restez calme", "Mains visibles, demandez le motif."]]],
+  ["Si on vous arrête", [
+    ["lock", "Ne résistez pas, taisez-vous", "Vous pouvez ne donner que votre identité."],
+    ["user", "Avocat, médecin, un proche", "Demandez-les tout de suite. Relisez avant de signer."]]],
   ["Après", [
-    ["clock", "Notez tout", "Heure, lieu, ce qui s'est passé, et le numéro RIO des agents s'il était visible."],
-    ["alert", "Blessé·e ? Un certificat", "Voyez un médecin vite et demandez un certificat médical avec l'ITT."],
-    ["folder", "Gardez vos vidéos", "Elles restent à l'abri sur Témoin. Ne les effacez pas."]]],
+    ["folder", "Notez tout, gardez vos vidéos", "Blessé·e : certificat médical avec l'ITT."]]],
 ];
 const RFX_KEEP = [
   'Legal team : <a href="tel:0753052530">07&nbsp;53&nbsp;05&nbsp;25&nbsp;30</a>',
@@ -2588,12 +2591,13 @@ function reflexesView(then = "#/", first = false) {
   let k = 0;
   setView(`<div class="rfx">
     <div class="rfhero"><span class="onbkick">Checklist</span><h2><mark>Vos droits,</mark><br><mark>vos réflexes.</mark></h2>
-      <p>Avant, pendant et après la manif. Touchez chaque point une fois fait.</p></div>
+      <p>8 points, 1 minute. Touchez-les une fois faits.</p></div>
     <div class="rfprog" aria-live="polite"><div class="rfbar"><i id="rfbar"></i></div><span id="rfn"></span></div>
     ${RFX.map(([h, its], si) => `<section class="rfsec"><h3><span>0${si + 1}</span>${h}</h3>
       ${its.map(([i, t, x]) => `<button class="rf" data-k="${esc(t)}" aria-pressed="${!!ck[t]}"><span class="rfi">${ic(i)}</span><span class="rft"><b>${t}</b><small>${x}</small></span><span class="rfc">${ic("check", "sm")}</span></button>`).join("")}</section>`).join("")}
     <section class="keep"><h3>${ic("alert")}À retenir</h3>
       <ol>${RFX_KEEP.map(x => `<li><span>${x}</span></li>`).join("")}</ol></section>
+    <div class="sublabel" style="margin:22px 0 8px;padding:0">Que faire face à la police</div><div>${FICHES()}</div>
     <p class="help rflegal">Infos générales, pas un avis juridique. Le détail est dans l'onglet Droits.</p>
     <div class="rfgo"><button class="btn primary block" id="rfdone">${first ? "C'est noté, on y va" : "Terminé"}</button></div></div>`, {focus: true});
   const upd = () => { const c = P.get("rfx", {}), n = RFX.reduce((s, [, its]) => s + its.filter(([, t]) => c[t]).length, 0);
@@ -3212,6 +3216,36 @@ async function offlineView() {
   if (q) q.innerHTML = rows || `<div class="li">${ic("check")}<div><small>Aucune vidéo en attente.</small></div></div>`;
 }
 
+function infosView() {
+  topBar({title: "Informations utiles", back: true});
+  const call = (tel, icon, t, sub) => `<a class="li" href="tel:${tel}">${ic(icon)}<div><b>${t}</b><small>${sub}</small></div>${ic("phone", "chev")}</a>`;
+  setView(`<div class="sublabel">Urgence</div>
+    <div class="ucalls" role="group" aria-label="Numéros d'urgence">
+      <a class="uc sos" href="tel:112"><b>112</b><span>Urgence</span></a>
+      <a class="uc" href="tel:15"><b>15</b><span>SAMU</span></a>
+      <a class="uc" href="tel:17"><b>17</b><span>Police</span></a>
+      <a class="uc" href="tel:18"><b>18</b><span>Pompiers</span></a>
+      <a class="uc" href="sms:114"><b>114</b><span>SMS</span></a></div>
+    <div class="sublabel">Aide juridique · gratuit</div>
+    <div class="list">
+      ${call("0753052530", "scale", "Legal team", "07 53 05 25 30 · équipe juridique de la manif")}
+      ${call("3039", "scale", "Point-justice", "30 39 · juristes, information juridique gratuite")}
+      <div class="li">${ic("user")}<div><b>Un·e avocat·e</b><small>Permanence du barreau de votre ville. Aide juridictionnelle possible selon vos ressources.</small></div></div>
+    </div>
+    <div class="sublabel">Signaler un abus</div>
+    <div class="list">
+      ${call("0969390000", "shield", "Défenseur des droits", "09 69 39 00 00 · autorité indépendante, appel non surtaxé")}
+      <a class="li" href="https://www.defenseurdesdroits.fr/saisir" target="_blank" rel="noopener">${ic("doc")}<div><b>Le saisir en ligne</b><small>defenseurdesdroits.fr, ou un·e délégué·e près de chez vous</small></div>${ic("chev", "chev")}</a>
+      <button class="li" id="ddaddr">${ic("doc")}<div><b>Lui écrire, sans timbre</b><small>Défenseur des droits, Libre réponse 71120, 75342 Paris CEDEX 07</small></div>${ic("copy", "chev")}</button>
+    </div>
+    <div class="sublabel">Porter plainte</div>
+    <div class="list">
+      <div class="li">${ic("flag")}<div><b>Au commissariat ou à la gendarmerie</b><small>N'importe lequel : ils doivent enregistrer la plainte</small></div></div>
+      <a class="li" href="#/assistant/plainte">${ic("pen")}<div><b>Par lettre au procureur</b><small>Un brouillon à vérifier et envoyer vous-même</small></div>${ic("chev", "chev")}</a>
+    </div>
+    <p class="help" style="padding:14px 16px 30px">Informations générales, pas un avis juridique.</p>`);
+  $("#ddaddr").onclick = async () => { try { await copyText("Défenseur des droits\nLibre réponse 71120\n75342 Paris CEDEX 07"); toast("Adresse copiée."); } catch { toast("Copie impossible.", "bad"); } };
+}
 function outilsView() {
   setTop(`<h1 style="margin-left:12px">Mes droits</h1>${bell()}`); P.set("fiches", true);
   const row = (href, icon, t, sub) => `<a class="li" href="${href}">${ic(icon)}<div><b>${t}</b><small>${sub}</small></div>${ic("chev", "chev")}</a>`;
@@ -3227,6 +3261,10 @@ function outilsView() {
       <div class="askchips">${AIM.droits.starters.map(q => `<button type="button" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>
       <a class="btn sm block sessbtn" href="#/sessions">${ic("chat", "sm")}Mes sessions${AIS.all().length ? ` · ${AIS.all().length}` : ""}</a>
     </section>
+    <div class="dbig">
+      <a class="dbtn" href="#/infos">${ic("phone")}<b>Informations utiles</b><small>Numéros, contacts, porter plainte</small></a>
+      <a class="dbtn" href="#/reflexes?then=%23/outils">${ic("shield")}<b>Les bons réflexes</b><small>Checklist et que faire face à la police</small></a>
+    </div>
     <div class="sublabel">Préparer mes démarches · IA</div>
     <div class="list">
       ${row("#/assistant/plainte", "doc", "Brouillon de plainte", "Lettre au procureur, à vérifier et envoyer vous-même")}
@@ -3234,23 +3272,10 @@ function outilsView() {
       ${row("#/assistant/temoin", "users", "Attestation de témoin", "Texte à recopier sur le Cerfa n°11527*03")}
       ${row("#/assistant/urgence", "chat", "Question urgente", "Réponse courte, en 3 à 5 gestes")}
     </div>
-    <div class="sublabel">Que faire face à la police</div>
-    <div class="pad">${FICHES()}</div>
-    <div class="sublabel">Parler à un humain · gratuit</div>
-    <div class="list">
-      <a class="li" href="tel:0753052530">${ic("scale")}<div><b>Legal team</b><small>07 53 05 25 30 · équipe juridique</small></div>${ic("phone", "chev")}</a>
-      <a class="li" href="tel:0969390000">${ic("shield")}<div><b>Défenseur des droits</b><small>09 69 39 00 00 · autorité indépendante</small></div>${ic("phone", "chev")}</a>
-      <a class="li" href="https://www.defenseurdesdroits.fr/saisir" target="_blank" rel="noopener">${ic("doc")}<div><b>Saisir le Défenseur en ligne</b><small>defenseurdesdroits.fr, ou un·e délégué·e près de chez vous</small></div>${ic("chev", "chev")}</a>
-      <button class="li" id="ddaddr">${ic("doc")}<div><b>Lui écrire, sans timbre</b><small>Défenseur des droits, Libre réponse 71120, 75342 Paris CEDEX 07</small></div>${ic("copy", "chev")}</button>
-      <a class="li" href="tel:3039">${ic("scale")}<div><b>Point-justice · 30 39</b><small>Juristes, information juridique gratuite</small></div>${ic("phone", "chev")}</a>
-      <div class="li">${ic("user")}<div><b>Un·e avocat·e</b><small>Permanence du barreau de votre ville. Aide juridictionnelle possible selon vos ressources.</small></div></div>
-      <div class="li">${ic("flag")}<div><b>Porter plainte</b><small>Dans tout commissariat ou gendarmerie (ils doivent l'enregistrer), ou par lettre au procureur</small></div></div>
-    </div>
     <p class="help" style="padding:14px 16px 30px">Les numéros, les fiches et les contacts marchent sans IA. L'assistant n'est ni le Défenseur des droits, ni un·e avocat·e : c'est vous qui envoyez.</p>`);
   const ask = q => { q = (q || "").trim(); if (!q) { const i = $("#askq"); i.focus(); bump(i); buzz(true); } if (q) { aiSid.droits = newSid(); location.hash = "#/assistant/droits?q=" + encodeURIComponent(q); } };
   $("#askf").onsubmit = e => { e.preventDefault(); ask($("#askq").value); };
   $$("[data-q]").forEach(b => b.onclick = () => ask(b.dataset.q));
-  $("#ddaddr").onclick = async () => { try { await copyText("Défenseur des droits\nLibre réponse 71120\n75342 Paris CEDEX 07"); toast("Adresse copiée."); } catch { toast("Copie impossible.", "bad"); } };
 }
 
 const FICHES = () => {
@@ -3431,7 +3456,7 @@ async function route() {
   navNote(location.hash || "#/");
   document.body.classList.remove("offmode");
   setTimeout(pendingCard, 700);
-  const tab = !p.length ? "home" : ["fil", "search", "sync"].includes(p[0]) ? "fil" : p[0] === "map" ? "map" : ["outils", "aide", "urgence", "assistant", "sessions"].includes(p[0]) ? "outils" : ["account", "login", "register", "inbox", "zones", "thread", "dossiers", "soutenus", "admin", "profil"].includes(p[0]) ? "account" : p[0] === "amis" ? "fil" : "";
+  const tab = !p.length ? "home" : ["fil", "search", "sync"].includes(p[0]) ? "fil" : p[0] === "map" ? "map" : ["outils", "aide", "urgence", "assistant", "sessions", "infos", "reflexes"].includes(p[0]) ? "outils" : ["account", "login", "register", "inbox", "zones", "thread", "dossiers", "soutenus", "admin", "profil"].includes(p[0]) ? "account" : p[0] === "amis" ? "fil" : "";
   $$("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.t === tab));
   curTabHash = {home: "#/", fil: "#/fil", map: "#/map", outils: "#/outils", account: "#/account"}[tab] || "#/";
   if (q.has("bandeau")) jobs.set("1", {id: "1", stage: "upload", off: 3.1e6, T: 8.4e6, speed: 620e3});   // screenshot preview
@@ -3469,6 +3494,7 @@ async function route() {
     else if (p[0] === "thread") await threadView(p[1]);
     else if (p[0] === "sync") await syncView(p[1]);
     else if (p[0] === "outils" || p[0] === "aide") outilsView();
+    else if (p[0] === "infos") infosView();
     else if (p[0] === "urgence") urgenceView();
     else if (p[0] === "assistant") assistantView(p[1], q.get("q"), q.get("s"));
     else if (p[0] === "sessions") sessionsView();

@@ -1530,3 +1530,54 @@ html,body{overflow:hidden;overscroll-behavior:none;position:fixed;width:100%}
 .ov-rights span{display:flex;align-items:center;gap:10px;padding:11px 14px;background:var(--s1);border-left:3px solid var(--yel,#ffd400);font-weight:600}
 .ov-rights .ic{color:var(--yel,#ffd400)}
 @media (prefers-reduced-motion:reduce){.ovr .ovdot,.ovarr .vdc{animation:none}}
+
+.rfx .rfhero h2{font-size:34px;line-height:1}
+.rfx .rfhero p{margin-top:8px}
+.rfx .rf{padding:10px 12px;min-height:0;gap:12px}
+.rfx .rf .rfi{width:34px;height:34px}
+.rfx .rf small{font-size:13px;line-height:1.3}
+.rfx .rfsec{margin-top:14px}
+.rfx .rfsec h3{margin-bottom:8px}
+.rfx .keep{padding:14px 16px;margin-top:16px}
+.rfx .keep ol li{padding:6px 0}
+.hrec .vsw{margin:14px auto 0}
+
+/* home: light entrance, nothing looping except the Filmer cloud */
+#paneA .growban,#paneA .hbtns>*{animation:hin .42s cubic-bezier(.16,1,.3,1) both}
+#paneA .hbtns>*:nth-child(1){animation-delay:.05s}#paneA .hbtns>*:nth-child(2){animation-delay:.1s}#paneA .hbtns>*:nth-child(3){animation-delay:.13s}
+#paneA .hbtns>*:nth-child(4){animation-delay:.16s}#paneA .hbtns>*:nth-child(5){animation-delay:.2s}#paneA .hbtns>*:nth-child(6){animation-delay:.24s}#paneA .hbtns>*:nth-child(7){animation-delay:.28s}
+@keyframes hin{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+.hb.cam .ic{animation:cloudf 3.2s ease-in-out infinite}
+@keyframes cloudf{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+.hb.cam:active .ic{animation:none;transform:scale(.92)}
+.vsw .vdc{animation:vbob 2.4s ease-in-out infinite}
+.vsw.up .vdc{animation:none}
+@keyframes vbob{0%,100%{translate:0 0}50%{translate:0 3px}}
+/* my videos */
+.myvh{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:6px 16px 12px}
+.myvh h2{margin:0;font-family:var(--hd);text-transform:uppercase;font-size:30px;letter-spacing:.01em}
+.myvh span{color:var(--fg2);font-size:13.5px}
+.myvg{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:0 16px}
+.vc{display:block;color:inherit;text-decoration:none;animation:hin .4s cubic-bezier(.16,1,.3,1) both}
+.vc:nth-child(2){animation-delay:.05s}.vc:nth-child(3){animation-delay:.1s}.vc:nth-child(4){animation-delay:.15s}.vc:nth-child(5){animation-delay:.2s}.vc:nth-child(6){animation-delay:.25s}
+.vct{position:relative;aspect-ratio:4/5;background:var(--s1);border:1px solid var(--line);overflow:hidden}
+.vct img{width:100%;height:100%;object-fit:cover;display:block}
+.vct .ph{position:absolute;inset:0;display:grid;place-items:center;color:var(--mut)}.vct .ph .ic{width:34px;height:34px}
+.vcs{position:absolute;left:8px;top:8px;display:inline-flex;align-items:center;gap:5px;padding:4px 8px;background:rgba(10,10,10,.78);color:#f4f4f2;font-family:var(--hd);font-weight:700;text-transform:uppercase;font-size:13px;letter-spacing:.03em}
+.vcs .ic{width:16px;height:16px}
+.vcs.ok{color:#3ccf8e}.vcs.pub{background:#3ccf8e;color:#0a0a0a}.vcs.bad{color:#ff6b61}
+.vcd{position:absolute;right:8px;bottom:8px;padding:2px 6px;background:rgba(10,10,10,.78);color:#f4f4f2;font-size:12px;font-variant-numeric:tabular-nums}
+.vcm{padding:8px 2px 0}
+.vcm b{display:block;font-size:14.5px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vcm small{color:var(--fg2);font-size:12.5px}
+.vc:active .vct{transform:scale(.98)}
+.myvall{margin:18px 16px 0;width:auto}
+@media (prefers-reduced-motion:reduce){#paneA .growban,#paneA .hbtns>*,.vc,.hb.cam .ic,.vsw .vdc{animation:none}}
+
+.dbig{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:18px 16px 6px}
+.dbtn{display:flex;flex-direction:column;gap:6px;padding:16px 14px;border:2px solid var(--fg);color:var(--fg);text-decoration:none;min-height:128px}
+.dbtn .ic{width:28px;height:28px;color:var(--yel,#ffd400)}
+.dbtn b{font-family:var(--hd);text-transform:uppercase;font-size:21px;line-height:1.05;letter-spacing:.01em}
+.dbtn small{color:var(--fg2);font-size:13px;line-height:1.3}
+.dbtn:active{transform:scale(.97)}
+.myvall{width:calc(100% - 32px)}
