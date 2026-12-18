@@ -42,9 +42,17 @@ _data = Path(os.environ["WB_DATA"]) if os.environ.get("WB_DATA") else (ROOT / "d
 DB_FILE = str(_data / "app.db")
 
 
+def _db():
+    c = sqlite3.connect(DB_FILE, timeout=30)
+    c.execute("PRAGMA busy_timeout=30000")
+    return c
+
+
 def alerts_link(code, chat_id):
     """/start al_<code>: the app made this one-time code for a signed-in person; store the chat id for their alerts."""
-    with sqlite3.connect(DB_FILE, timeout=30) as c:
+    if not code or len(code) > 64:
+        return False
+    with _db() as c:
         r = c.execute("SELECT user_id FROM tg_links WHERE code=? AND created>?", (code, time.time() - 900)).fetchone()
         if not r:
             return False
@@ -55,7 +63,7 @@ def alerts_link(code, chat_id):
 
 
 def alerts_off(chat_id):
-    with sqlite3.connect(DB_FILE, timeout=30) as c:
+    with _db() as c:
         return c.execute("DELETE FROM tg_alerts WHERE chat_id=?", (chat_id,)).rowcount
 
 

@@ -26,13 +26,17 @@ for d in (UP, MEDIA, ORIG, LIVE, PTHUMB, AVATARS):
     d.mkdir(parents=True, exist_ok=True)
 DB_PATH = str(DATA / "app.db")
 PORT = int(os.environ.get("WB_PORT", "8080"))
-ADMIN_TOKEN = os.environ.get("WB_ADMIN_TOKEN", "")
 DELAY_HOURS = float(os.environ.get("WB_DELAY_HOURS", "0"))  # test app: 0. Prod idea: 24
 MAX_UPLOAD = 150 * 1024 * 1024
 FLAG_HIDE_AT = 3
+FLAG_MIN_AGE = float(os.environ.get("WB_FLAG_MIN_AGE", "86400"))  # accounts must be >=24h old to trigger auto-hide
+AUTO_PUBLISH = os.environ.get("WB_AUTO_PUBLISH", "0") == "1"      # fail closed: human moderation unless explicitly opted-in
+ALLOW_QUERY_ADMIN_TOKEN = os.environ.get("WB_ALLOW_QUERY_ADMIN_TOKEN", "0") == "1"
+SHARE_TTL = float(os.environ.get("WB_SHARE_TTL", str(7 * 86400)))
+TRUSTED_PROXIES = {x.strip() for x in os.environ.get("WB_TRUSTED_PROXIES", "").split(",") if x.strip()}
+MAX_CONNS = max(16, int(os.environ.get("WB_MAX_CONNS", "128")))
 SIM_METERS, SIM_SECONDS = 300, 90 * 60
 SESSION_DAYS = 30
-LOGIN_LIMIT = int(os.environ.get("WB_LOGIN_LIMIT", "10")) if os.environ.get("WB_DEV") == "1" else 10   # tests raise it
 # not only police: violence at demonstrations / in public space too (2026-11-12)
 INVOLVED = {"police_nationale", "gendarmerie", "police_municipale", "crs_bac", "manifestants", "contre_manif", "securite_privee",
             "individus", "autre", "inconnu"}
@@ -42,7 +46,7 @@ INJ = {"non", "oui", "inconnu"}
 ROLES = {"temoin", "victime", "trouve"}
 FLAG_REASONS = {"visage", "faux", "choquant", "doxx", "autre"}
 DEV = os.environ.get("WB_DEV") == "1"  # enables /dev/login (local screenshots only)
-PII = re.compile(r"(\+?\d[\d .-]{7,}\d)|([\w.+-]+@[\w-]+\.[\w.-]+)|(https?://\S+)", re.I)
+PII = re.compile(r"(\+?\d[\d .-]{7,}\d)|([\w.+-]+@[\w-]+\.[\w.-]+)|(https?://\S+)|(\b[A-Z]{2}[- ]?\d{3}[- ]?[A-Z]{2}\b)", re.I)
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,}$")
 
 VISION_FAKE = os.environ.get("WB_VISION_FAKE", "")      # tests only: "ok" (texts containing AREVOIR -> a_revoir)
@@ -68,7 +72,25 @@ class WorkQ(queue.PriorityQueue):
 
 WORK = WorkQ()
 REF_STEP, REF_MAX = 120, 10   # 2 min earlier per person invited, up to 20 min
-_rate = {}
+_rate, _rate_lock = {}, threading.Lock()
+_dev_seen, _dev_lock = {}, threading.Lock()
+_finish_lock = threading.Lock()
+_secret_cache, _secret_lock = {}, threading.Lock()
+
+
+def secret_lines(name):
+    f = ROOT / name
+    try:
+        return [l.strip() for l in f.read_text().splitlines() if l.strip()]
+    except OSError:
+        return []
+
+
+def _admin_token():
+    return os.environ.get("WB_ADMIN_TOKEN", "").strip() or (secret_lines(".admin-token") or [""])[0]
+
+
+ADMIN_TOKEN = _admin_token()
 
 
 # ---------- db / crypto helpers ----------
@@ -85,11 +107,15 @@ class _Conn(sqlite3.Connection):
 def db():
     c = sqlite3.connect(DB_PATH, timeout=30, factory=_Conn)
     c.row_factory = sqlite3.Row
+    c.execute("PRAGMA busy_timeout=30000")
+    c.execute("PRAGMA foreign_keys=ON")
     return c
 
 
 def init():
     with db() as c:
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("PRAGMA synchronous=NORMAL")
         c.executescript("""
         CREATE TABLE IF NOT EXISTS users(
           id INTEGER PRIMARY KEY, email TEXT UNIQUE, salt BLOB, pwhash BLOB,
@@ -151,7 +177,12 @@ def init():
                     "CREATE TABLE IF NOT EXISTS signals(id INTEGER PRIMARY KEY, user_id INTEGER, kind TEXT, lat REAL, lon REAL, created REAL)",
                     "CREATE TABLE IF NOT EXISTS maintenance(id INTEGER PRIMARY KEY, start REAL, end REAL, message TEXT, created REAL, removed INTEGER DEFAULT 0)",
                     "ALTER TABLE announcements ADD COLUMN lat REAL", "ALTER TABLE announcements ADD COLUMN lon REAL",   # after the CREATE: fresh databases too
-                    "ALTER TABLE announcements ADD COLUMN place TEXT"):
+                    "ALTER TABLE announcements ADD COLUMN place TEXT",
+                    "ALTER TABLE users ADD COLUMN ref_code TEXT",
+                    "CREATE UNIQUE INDEX IF NOT EXISTS u_ref ON users(ref_code)",
+                    "CREATE UNIQUE INDEX IF NOT EXISTS u_friend ON users(friend_code)",
+                    "ALTER TABLE shares ADD COLUMN expires REAL",
+                    "CREATE TABLE IF NOT EXISTS tg_replay(hash TEXT PRIMARY KEY, expires REAL)"):
             try:
                 c.execute(sql)
             except sqlite3.OperationalError:
@@ -179,8 +210,90 @@ def sha(t):
     return hashlib.sha256(t.encode()).hexdigest()
 
 
-def hash_pw(pw, salt):
-    return hashlib.scrypt(pw.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
+def _load_or_create_secret(env_var, root_name, data_name):
+    """Load a persistent 256-bit secret key (env var -> ROOT/.name -> DATA/.name), creating it atomically with mode 0600."""
+    cache_key = (env_var, root_name, data_name)
+    with _secret_lock:
+        if cache_key in _secret_cache:
+            return _secret_cache[cache_key]
+        env_path = os.environ.get(env_var, "").strip()
+        if env_path:
+            fp = Path(env_path)
+        elif (ROOT / root_name).is_file():
+            fp = ROOT / root_name
+        else:
+            fp = DATA / data_name
+        if not fp.is_file():
+            raw = secrets.token_hex(32)
+            try:
+                fd = os.open(str(fp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                try:
+                    os.write(fd, (raw + "\n").encode())
+                finally:
+                    os.close(fd)
+            except FileExistsError:
+                pass
+        val = fp.read_text().strip().encode()
+        if len(val) < 16:
+            raise RuntimeError(f"secret file {fp} is too short")
+        _secret_cache[cache_key] = val
+        return val
+
+
+def id_pepper():
+    return _load_or_create_secret("WB_PEPPER_FILE", ".id-pepper", ".id-pepper")
+
+
+def dl_key():
+    return _load_or_create_secret("WB_DL_KEY_FILE", ".dl-key", ".dl-key")
+
+
+def hmac_id(raw):
+    """Server-side peppered HMAC-SHA256 fingerprint of an identifier (prevents offline reversal of app.db)."""
+    return hmac.new(id_pepper(), raw.encode(), hashlib.sha256).hexdigest()
+
+
+def find_user_by_raw_id(c, raw_id, provider=None):
+    """Find user by peppered HMAC key; transparently migrate legacy unsalted SHA-256 keys on match."""
+    new_k, old_k = hmac_id(raw_id), sha(raw_id)
+    if provider == "email":
+        u = c.execute("SELECT * FROM users WHERE (provider='email' AND provider_key=?) OR alt_key=?", (new_k, new_k)).fetchone()
+        if u:
+            return u
+        u = c.execute("SELECT * FROM users WHERE (provider='email' AND provider_key=?) OR alt_key=?", (old_k, old_k)).fetchone()
+    else:
+        u = c.execute("SELECT * FROM users WHERE provider_key=? OR alt_key=?", (new_k, new_k)).fetchone()
+        if u:
+            return u
+        u = c.execute("SELECT * FROM users WHERE provider_key=? OR alt_key=?", (old_k, old_k)).fetchone()
+    if u:
+        if u["provider_key"] == old_k:
+            c.execute("UPDATE users SET provider_key=? WHERE id=?", (new_k, u["id"]))
+        if u["alt_key"] == old_k:
+            c.execute("UPDATE users SET alt_key=? WHERE id=?", (new_k, u["id"]))
+        u = c.execute("SELECT * FROM users WHERE id=?", (u["id"],)).fetchone()
+    return u
+
+
+_SCRYPT_MAXMEM = 64 * 1024 * 1024
+
+
+def pw_hash(pw, salt):
+    return b"s15$" + hashlib.scrypt(pw.encode(), salt=salt, n=2 ** 15, r=8, p=1, maxmem=_SCRYPT_MAXMEM, dklen=32)
+
+
+def pw_verify(pw, salt, stored):
+    """Verify password against s15$ (N=2^15) or legacy 32-byte (N=2^14) scrypt hash. Returns (ok, needs_rehash)."""
+    if not salt or not stored:
+        hashlib.scrypt(pw.encode(), salt=_DUMMY_SALT, n=2 ** 15, r=8, p=1, maxmem=_SCRYPT_MAXMEM, dklen=32)
+        return False, False
+    st = bytes(stored)
+    if st.startswith(b"s15$") and len(st) == 36:
+        good = b"s15$" + hashlib.scrypt(pw.encode(), salt=salt, n=2 ** 15, r=8, p=1, maxmem=_SCRYPT_MAXMEM, dklen=32)
+        return hmac.compare_digest(good, st), False
+    good = hashlib.scrypt(pw.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
+    ok = hmac.compare_digest(good, st)
+    return ok, ok
 
 
 def totp(secret_b32, step):
@@ -193,62 +306,57 @@ def totp(secret_b32, step):
 def totp_verify(secret, code, last_step):
     """Returns the matched step (> last_step) or None. Window +-1 step, replay-protected."""
     code = re.sub(r"\D", "", code or "")
+    if len(code) != 6:
+        return None
     now = int(time.time() // 30)
     for s in (-1, 0, 1):
         st = now + s
-        if st > last_step and hmac.compare_digest(totp(secret, st), code):
+        if st > (last_step or 0) and hmac.compare_digest(totp(secret, st), code):
             return st
     return None
 
 
-# ---------- Telegram-only access ----------
-# Without a Telegram-made session every request is refused with 401. The only thing a visitor without a session gets is the
-# stub page at "/" (itself a 401): inside Telegram its script sends the signed launch data to /auth/telegram, then reloads.
-# Still open without a session: /robots.txt, the private share links /s/<token> (for a relative or a lawyer; turn off with
-# WB_SHARE_OPEN=0), and moderators using the admin token.
+# ---------- Access gate ----------
+# Without a session every request is refused with 401. Inside Telegram Mini App, "/" loads telegram-web-app.js
+# on demand and exchanges initData on /auth/telegram; normal browsers redirect straight to /login without contacting telegram.org.
 SHARE_OPEN = os.environ.get("WB_SHARE_OPEN", "1") == "1"
 SHARE_PATH = re.compile(r"/s/[\w-]{20,60}(/info|/video)?")
 GATE_STUB = ("""<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="color-scheme" content="dark light"><title>401</title>
 <style>html,body{margin:0;height:100%;background:#0b0c0e;color:#5c616b;font:15px system-ui,sans-serif}body{display:grid;place-items:center}#m{visibility:hidden}</style>
-<script>try{if(localStorage.getItem("wb_theme")==="light"){document.documentElement.style.background="#f7f7f8";}}catch(e){}</script></head>
+<script nonce="__CSP_NONCE__">try{if(localStorage.getItem("wb_theme")==="light"){document.documentElement.style.background="#f7f7f8";}}catch(e){}</script></head>
 <body><p id="m">401</p>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script>(function(){
-var m=document.getElementById("m"),W=window.Telegram&&Telegram.WebApp;
+<script nonce="__CSP_NONCE__">(function(){
+var m=document.getElementById("m");
 function deny(){m.style.visibility="visible"}
+var inTG=!!(window.TelegramWebviewProxy||(window.external&&window.external.notify)||/tgWebApp/i.test(location.hash+location.search)||window.parent!==window);
+if(!inTG){location.replace("/login");return}
+var s=document.createElement("script");
+s.src="https://telegram.org/js/telegram-web-app.js";
+s.onerror=function(){location.replace("/login")};
+s.onload=function(){
+var W=window.Telegram&&Telegram.WebApp;
 if(!W||!W.initData){location.replace("/login");return}
 try{if(sessionStorage.getItem("tgTry")==="1")return deny();sessionStorage.setItem("tgTry","1")}catch(e){}
 try{W.ready();W.expand()}catch(e){}
 fetch("auth/telegram",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify({initData:W.initData})})
-.then(function(r){if(!r.ok)throw 0;return fetch("./?s=1",{credentials:"same-origin"})})
-.then(function(r){if(!r.ok)throw 0;return r.text()})
-.then(function(h){document.open();document.write(h);document.close()})
+.then(function(r){if(!r.ok)throw 0;location.replace("./?s=1")})
 .catch(deny);
+};
+document.head.appendChild(s);
 })()</script></body></html>""").encode()
 
 
-# ---------- sign-in: Telegram only ----------
-# Accounts are keyed on sha("telegram:<id>") only: no email, no name, nothing else is kept.
+# ---------- sign-in ----------
+# Accounts are keyed on HMAC-SHA256(pepper, "<provider>:<id>") only: no email, no name, nothing else is kept.
 FINISH = {}   # one-time post-sign-in links: key -> (Set-Cookie headers, expiry)
 PUBLIC = os.environ.get("WB_PUBLIC_URL", "https://temoin.eu").rstrip("/")
-FAKE_MAIL = os.environ.get("WB_MAIL_FAKE") == "1" and DEV        # tests: mails go to DATA/outbox.jsonl
 UA = "Temoin/1.0"
 
 
-def secret_lines(name):
-    f = ROOT / name
-    try:
-        return [l.strip() for l in f.read_text().splitlines() if l.strip()]
-    except OSError:
-        return []
-
-
 # ---------- Telegram Mini App login ----------
-# The bot token lives in .tg-bot-token (one line). The Mini App hands us Telegram's signed initData; we check the signature,
-# then the account is keyed on sha("telegram:<id>") only: no name, no @username, no phone number is read or kept.
-# Optional .tg-allow: one Telegram id per line; when it exists and is not empty, only those ids may sign in.
-TG_MAX_AGE = 86400
+TG_MAX_AGE = 3600
+TG_WEB_MAX_AGE = 300   # Telegram Login Widget callback: 5 min max age + single-use replay protection
 
 
 def tg_token():
@@ -275,7 +383,8 @@ def tg_check(init_data, token=None):
     if not hmac.compare_digest(hmac.new(key, check.encode(), hashlib.sha256).hexdigest(), got):
         return None
     try:
-        if time.time() - int(d.get("auth_date", "0")) > TG_MAX_AGE:
+        age = time.time() - int(d.get("auth_date", "0"))
+        if age < -60 or age > TG_MAX_AGE:
             return None
         uid = int(json.loads(d.get("user", "{}")).get("id"))
     except (ValueError, TypeError, json.JSONDecodeError):
@@ -285,52 +394,59 @@ def tg_check(init_data, token=None):
         return None
     return uid
 
+
 def admin_emails():
-    """Moderators: email+password accounts listed in ~/witness-board/.admins (one per line). Their 2FA protects the role."""
+    """Legacy moderators: email+password accounts listed in .admins (one per line). Their 2FA protects the role."""
     return {l.lower() for l in secret_lines(".admins")} | {e.strip().lower() for e in os.environ.get("WB_ADMIN_EMAILS", "").split(",") if e.strip()}
 
 
-# ---------- web sign-in (phones in a normal browser): Telegram login button (same account as the bot) or email + password ----------
-# An email account is keyed on sha("email:<address>") only: the address itself is never stored, nothing is sent to it, nothing is verified.
+# ---------- web sign-in (normal browser): email or pseudo + password ----------
 EMAIL_RE = re.compile(r"[^@\s]{1,64}@[^@\s]{1,190}")
-
-
 PSEUDO_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{2,23}")
 
 
-def login_key(raw):
-    """Login identifier -> account key, or None. An email gives sha("email:<address>"), a pseudo gives sha("pseudo:<name>"):
-    in both cases only the hash is kept, never the address or the pseudo."""
+def login_raw(raw):
+    """Validate login identifier and return canonical '<kind>:<value>' string, or None."""
     v = str(raw or "").strip().lower()
     if "@" in v:
-        return sha("email:" + v) if EMAIL_RE.fullmatch(v) and len(v) <= 254 else None
-    return sha("pseudo:" + v) if PSEUDO_RE.fullmatch(v) else None
+        return "email:" + v if EMAIL_RE.fullmatch(v) and len(v) <= 254 else None
+    return "pseudo:" + v if PSEUDO_RE.fullmatch(v) else None
 
 
-def pw_hash(pw, salt):
-    return hashlib.scrypt(pw.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
+def login_key(raw):
+    r = login_raw(raw)
+    return hmac_id(r) if r else None
 
 
 _DUMMY_SALT = os.urandom(16)
 
 
+def oauth_state_token(nonce):
+    return hmac.new(dl_key(), b"oauth-state:" + nonce.encode(), hashlib.sha256).hexdigest()[:32]
+
+
 def tg_widget_id(q):
-    """Telegram Login Widget redirect (query string) -> Telegram user id, or None (bad signature / older than a day)."""
+    """Telegram Login Widget redirect (query string) -> (uid, replay_hash), or (None, None)."""
     token = tg_token()
     d = {k: v[0] for k, v in q.items() if v}
     got = d.pop("hash", "")
     if not token or not got or len(d) > 12 or not d.get("id", "").isdigit():
-        return None
+        return None, None
     check = "\n".join(f"{k}={v}" for k, v in sorted(d.items()))
     key = hashlib.sha256(token.encode()).digest()
     if not hmac.compare_digest(hmac.new(key, check.encode(), hashlib.sha256).hexdigest(), got):
-        return None
+        return None, None
     try:
-        if time.time() - int(d.get("auth_date", "0")) > 86400:
-            return None
+        age = time.time() - int(d.get("auth_date", "0"))
+        if age < -60 or age > TG_WEB_MAX_AGE:
+            return None, None
     except ValueError:
-        return None
-    return int(d["id"])
+        return None, None
+    uid = int(d["id"])
+    allow = {l for l in secret_lines(".tg-allow") if l.isdigit()}
+    if allow and str(uid) not in allow:
+        return None, None
+    return uid, sha(got)
 
 
 LOGIN_HTML = """<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -350,31 +466,31 @@ input:focus{outline:2px solid var(--fg)}
 .btn{display:block;width:100%;height:50px;margin-top:18px;background:var(--fg);color:var(--bg);border:0;font:inherit;font-weight:800;letter-spacing:.02em;cursor:pointer}
 .btn:disabled{opacity:.5}
 #e{min-height:20px;margin-top:12px;color:#ff6b61;font-size:14px}
-.or{display:flex;align-items:center;gap:12px;color:var(--mut);font-size:13px;margin:26px 0 16px}.or:before,.or:after{content:"";flex:1;height:1px;background:var(--line)}
 .note{font-size:13px;color:var(--mut);margin-top:14px}
-#tg{display:flex;justify-content:center;min-height:40px}
 </style></head><body><main>
 <h1>Témoin<i>.</i></h1><p>Filmez, c'est à l'abri. Connectez-vous pour continuer.</p>
 <div class="tabs" role="group"><button id="t1" aria-pressed="true" type="button">Connexion</button><button id="t2" aria-pressed="false" type="button">Créer un compte</button></div>
 <form id="f" autocomplete="on">
 <label for="em">Email ou pseudo</label><input id="em" type="text" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" required maxlength="254">
 <label for="pw">Mot de passe</label><input id="pw" type="password" autocomplete="current-password" required minlength="8" maxlength="200">
+<div id="tf" hidden><label for="cd">Code 2FA</label><input id="cd" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></div>
 <button class="btn" id="go" type="submit">Se connecter</button><div id="e" role="alert"></div>
 <p class="note" id="n2" hidden>Email ou pseudo, au choix. Avec un pseudo, rien de personnel n'est demandé. Rien n'est envoyé ni vérifié, et l'identifiant n'est pas conservé (seulement une empreinte). Pas de récupération possible : si vous perdez le mot de passe, le compte est perdu.</p>
 </form>
-__TG__
-<script>
+<script nonce="__CSP_NONCE__">
 var reg=false,f=document.getElementById("f"),e=document.getElementById("e");
 function mode(r){reg=r;document.getElementById("t1").setAttribute("aria-pressed",!r);document.getElementById("t2").setAttribute("aria-pressed",r);
 document.getElementById("go").textContent=r?"Créer mon compte":"Se connecter";document.getElementById("n2").hidden=!r;
-document.getElementById("pw").autocomplete=r?"new-password":"current-password";e.textContent=""}
+document.getElementById("pw").autocomplete=r?"new-password":"current-password";document.getElementById("tf").hidden=true;e.textContent=""}
 document.getElementById("t1").onclick=function(){mode(false)};document.getElementById("t2").onclick=function(){mode(true)};
 if(/[?&]e=1/.test(location.search))e.textContent="Connexion Telegram refusée. Réessayez.";
 f.onsubmit=function(ev){ev.preventDefault();var b=document.getElementById("go");b.disabled=true;e.textContent="";
-fetch(reg?"auth/web-register":"auth/web-login",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",
-body:JSON.stringify({email:document.getElementById("em").value.trim(),password:document.getElementById("pw").value})})
+var body={email:document.getElementById("em").value.trim(),password:document.getElementById("pw").value};
+var cd=document.getElementById("cd");if(!document.getElementById("tf").hidden&&cd.value)body.code=cd.value.trim();
+fetch(reg?"auth/web-register":"auth/web-login",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify(body)})
 .then(function(r){return r.json().then(function(j){return[r.ok,j]})})
-.then(function(x){if(x[0])location.replace("/");else{e.textContent=x[1].error||"Impossible de se connecter.";b.disabled=false}})
+.then(function(x){if(x[0]&&x[1].need_totp){document.getElementById("tf").hidden=false;cd.focus();b.disabled=false;return}
+if(x[0])location.replace((x[1]&&x[1].next)||"/");else{e.textContent=x[1].error||"Impossible de se connecter.";b.disabled=false}})
 .catch(function(){e.textContent="Réseau indisponible. Réessayez.";b.disabled=false})};
 </script><a href="https://github.com/gelimorto2/temoin" target="_blank" rel="noopener" style="display:block;margin-top:22px;text-align:center;font-size:13px;color:inherit">Code ouvert : vérifie-le sur GitHub</a>
 </main></body></html>"""
@@ -382,11 +498,9 @@ body:JSON.stringify({email:document.getElementById("em").value.trim(),password:d
 
 def login_page():
     bot = (secret_lines(".tg-bot-name") or [""])[0].lstrip("@")
-    tg = ('<div class="or">ou</div><div id="tg"><script async src="https://telegram.org/js/telegram-widget.js?22" data-telegram-login="%s" '
-          'data-size="large" data-radius="0" data-auth-url="/auth/telegram-web" data-userpic="false"></script></div>'
-          '<p class="note" style="text-align:center">Même compte que dans le bot Telegram.</p>') % html_esc(bot) if bot and tg_token() else ""
+    tg = ""
     if bot:
-        tg += '<p class="note" style="text-align:center"><b>Bot Telegram disponible</b> : <a href="https://t.me/%s" style="color:inherit">@%s</a></p>' % (html_esc(bot), html_esc(bot))
+        tg = '<p class="note" style="text-align:center"><b>Bot Telegram disponible</b> : <a href="https://t.me/%s" style="color:inherit">@%s</a></p>' % (html_esc(bot), html_esc(bot))
     try:
         page = (ROOT / "login.html").read_text()   # the Témoin landing look; LOGIN_HTML is the plain fallback
     except OSError:
@@ -398,7 +512,7 @@ DL_TTL = 600   # a download link lives 10 minutes: Telegram fetches it itself, w
 
 
 def dl_sig(rid, v, exp):
-    key = hashlib.sha256(b"dl-v1:" + (tg_token() or ADMIN_TOKEN or "dev").encode()).digest()
+    key = hashlib.sha256(b"dl-v2:" + dl_key()).digest()
     return hmac.new(key, f"{rid}:{v}:{exp}".encode(), hashlib.sha256).hexdigest()[:40]
 
 
@@ -414,9 +528,9 @@ def dl_valid(p, q):
 def dl_file(rid, v):
     """(path, content-type, download name) of the author's copy: the processed one (faces blurred) or the kept original."""
     with db() as c:
-        r = c.execute("SELECT status,keep_original,media_kind FROM reports WHERE id=?", (rid,)).fetchone()
-    if not r:
-        return None
+        r = c.execute("SELECT user_id,status,keep_original,media_kind FROM reports WHERE id=?", (rid,)).fetchone()
+        if not r or active_ban(c, {"id": r["user_id"]}, None):
+            return None
     if v == "orig":
         fs = [f for f in ORIG.glob(f"{rid}.*") if f.is_file()] if r["keep_original"] else []
         if not fs:
@@ -431,10 +545,14 @@ def dl_file(rid, v):
 
 
 def admin_tg():
-    """Telegram moderators: ~/witness-board/.admins-tg, one per line = the account key (sha256 of "telegram:<id>"), or the numeric Telegram id."""
+    """Telegram moderators: .admins-tg, one per line = numeric Telegram id or precomputed hash (supports both peppered HMAC and legacy sha256)."""
     out = set()
     for l in secret_lines(".admins-tg"):
-        out.add(hashlib.sha256(f"telegram:{l}".encode()).hexdigest() if l.isdigit() else l.lower())
+        if l.isdigit():
+            out.add(hmac_id(f"telegram:{l}"))
+            out.add(sha(f"telegram:{l}"))
+        else:
+            out.add(l.lower())
     return out
 
 
@@ -451,13 +569,10 @@ def is_admin(u):
     return bool(u["email"]) and not u["provider"] and bool(u["totp_ok"]) and u["email"].lower() in admin_emails()
 
 
-_dev_seen = {}
-
-
 def device_hash(headers):
     """X-Device: a random id made by the app (APK: Android's per-app device id). Best effort: clearing the app makes a new one."""
     d = headers.get("X-Device", "")
-    return sha("dev:" + d) if re.fullmatch(r"[A-Za-z0-9_-]{16,64}", d) else None
+    return hmac_id("dev:" + d) if re.fullmatch(r"[A-Za-z0-9_-]{16,64}", d) else None
 
 
 def active_ban(c, user, dev):
@@ -483,84 +598,6 @@ def status_payload(c):
 
 def html_esc(t):
     return str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
-
-
-def b64url_sha(v):
-    return base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
-
-
-def smtp_conf():
-    s = secret_lines(".smtp")   # host, port, user, app password, from
-    return s if len(s) >= 5 else None
-
-
-def send_mail(to, subject, text):
-    if FAKE_MAIL:
-        with open(DATA / "outbox.jsonl", "a") as f:
-            f.write(json.dumps({"to": to, "subject": subject, "text": text, "ts": time.time()}) + "\n")
-        return True
-    conf = smtp_conf()
-    if not conf:
-        return False
-    import smtplib, ssl
-    from email.message import EmailMessage
-    from email.utils import formataddr, make_msgid
-    host, port, user, pw, frm = conf[0], int(conf[1]), conf[2], conf[3], conf[4]
-    m = EmailMessage()
-    m["From"], m["To"], m["Subject"] = formataddr(("Témoin", frm)), to, subject
-    m["Message-ID"] = make_msgid(domain=frm.split("@")[-1])
-    m.set_content(text)
-    try:
-        ctx = ssl.create_default_context()
-        if port == 465:
-            with smtplib.SMTP_SSL(host, port, context=ctx, timeout=20) as s:
-                s.login(user, pw); s.send_message(m)
-        else:
-            with smtplib.SMTP(host, port, timeout=20) as s:
-                s.starttls(context=ctx); s.login(user, pw); s.send_message(m)
-        return True
-    except Exception as e:   # never log the server's answer: it can echo credentials
-        print(f"[mail] send failed: {type(e).__name__}", flush=True)
-        return False
-
-
-MAIL_TEXT = {"confirm": ("Votre code Témoin : {code}", "Votre code pour créer votre compte Témoin : {code}\n\n"),
-             "login": ("Votre code Témoin : {code}", "Votre code de connexion à Témoin : {code}\n\n"),
-             "reset": ("Réinitialiser votre mot de passe Témoin : {code}", "Votre code pour choisir un nouveau mot de passe Témoin : {code}\n\n")}
-
-
-def mail_code(c, user, purpose, resend=False):
-    """Sends a fresh 6-digit code. Limits per address (1/min, 6/h) so nobody can use the app to flood a mailbox.
-    Returns None when a code is on its way (or one sent < 1 min ago is still valid), else an error message."""
-    addr, now = user["email"], time.time()
-    r = c.execute("SELECT expires, tries FROM email_codes WHERE user_id=? AND purpose=?", (user["id"], purpose)).fetchone()
-    if r and r["tries"] < 5 and now - (r["expires"] - 600) < 60:
-        return "Un code vient d'être envoyé. Attendez une minute avant d'en redemander un." if resend else None
-    sent = c.execute("SELECT COUNT(*) FROM mail_log WHERE addr=? AND ts>?", (sha(addr), now - 3600)).fetchone()[0]
-    if sent >= 6:
-        return "Trop de codes envoyés à cette adresse. Réessayez dans une heure."
-    code = "%06d" % secrets.randbelow(10 ** 6)
-    subj, body = MAIL_TEXT[purpose]
-    if not send_mail(addr, subj.format(code=code), body.format(code=code) +
-                     "Il est valable 10 minutes. Ne le donnez à personne : l'équipe Témoin ne vous le demandera jamais.\n"
-                     "Si vous n'avez rien demandé, ignorez ce message.\n"):
-        return "L'envoi de l'email a échoué. Réessayez plus tard."
-    c.execute("DELETE FROM mail_log WHERE ts<?", (now - 86400,))   # writes only after the (slow) SMTP call
-    c.execute("INSERT INTO mail_log VALUES(?,?)", (sha(addr), now))
-    c.execute("INSERT OR REPLACE INTO email_codes VALUES(?,?,?,?,0)", (user["id"], purpose, sha(f"{user['id']}:{purpose}:{code}"), now + 600))
-    return None
-
-
-def mail_code_ok(c, user, purpose, code):
-    code = re.sub(r"\D", "", code or "")
-    r = c.execute("SELECT * FROM email_codes WHERE user_id=? AND purpose=?", (user["id"], purpose)).fetchone()
-    if not r or r["expires"] < time.time() or r["tries"] >= 5:
-        return False
-    if hmac.compare_digest(r["code_hash"], sha(f"{user['id']}:{purpose}:{code}")):
-        c.execute("DELETE FROM email_codes WHERE user_id=? AND purpose=?", (user["id"], purpose))
-        return True
-    c.execute("UPDATE email_codes SET tries=tries+1 WHERE user_id=? AND purpose=?", (user["id"], purpose))
-    return False
 
 
 _busy, _busy_lock = set(), threading.Lock()
@@ -601,44 +638,63 @@ def release(key):
         _busy.discard(key)
 
 
-WB_DEV_NOBOT = os.environ.get("WB_DEV") == "1" and os.environ.get("WB_NOBOT_TEST") != "1"   # dev/test servers skip the bot check unless asked
 SIGNAL_TTL = 60 * 60
 SIGNAL_KINDS = ("police", "violence", "arrest", "fire", "accident", "other", "medical", "medic", "gas", "help")
 
 
-BOT_UA = re.compile(r"curl|wget|python|requests|httpx|aiohttp|scrapy|bot\b|spider|crawl|headless|phantom|selenium|java/|go-http|libwww|okhttp/[0-3]\.|axios|node-fetch", re.I)
+def is_limited(ip, key, n, per):
+    now = time.time()
+    k = (ip, key)
+    with _rate_lock:
+        q = [t for t in _rate.get(k, []) if now - t < per]
+        if q:
+            _rate[k] = q
+        return len(q) >= n
 
 
 def limited(ip, key, n, per):
     now = time.time()
     k = (ip, key)
-    q = [t for t in _rate.get(k, []) if now - t < per]
-    if len(q) >= n:
+    with _rate_lock:
+        if len(_rate) > 10000:
+            stale = [rk for rk, ts in _rate.items() if not ts or now - ts[-1] > 86400]
+            for rk in stale:
+                _rate.pop(rk, None)
+        q = [t for t in _rate.get(k, []) if now - t < per]
+        if len(q) >= n:
+            _rate[k] = q
+            return True
+        q.append(now)
         _rate[k] = q
-        return True
-    q.append(now)
-    _rate[k] = q
-    return False
+        return False
 
 
 def haversine(lat1, lon1, lat2, lon2):
     R = 6371000
     p1, p2 = math.radians(lat1), math.radians(lat2)
     a = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
-    return 2 * R * math.asin(math.sqrt(a))
+    return 2 * R * math.asin(min(1.0, math.sqrt(max(0.0, a))))
+
+
+def is_public_visible(r):
+    """True when a report is published, not hidden, and past any configured DELAY_HOURS embargo."""
+    if not r or r["status"] != "published" or r["hidden"]:
+        return False
+    return (r["published"] or 0) <= time.time() - DELAY_HOURS * 3600
 
 
 def assign_group(c, rid, lat, lon, ts):
+    """Group ONLY published, visible reports (never match private/live dossiers to prevent location oracles)."""
     dl = SIM_METERS / 111000
     dn = dl / max(0.2, math.cos(math.radians(lat)))
     rows = c.execute(
-        "SELECT id,group_id,lat,lon,event_ts FROM reports WHERE id!=? AND status!='failed' AND hidden=0 "
+        "SELECT id,group_id,lat,lon,event_ts FROM reports WHERE id!=? AND status='published' AND hidden=0 "
         "AND ABS(event_ts-?)<=? AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?",
         (rid, ts, SIM_SECONDS, lat - dl, lat + dl, lon - dn, lon + dn)).fetchall()
     gids = {r["group_id"] or r["id"] for r in rows if haversine(lat, lon, r["lat"], r["lon"]) <= SIM_METERS}
     gid = min(gids | {rid})
     if gids:
-        c.execute(f"UPDATE reports SET group_id=? WHERE group_id IN ({','.join('?' * len(gids))}) OR id=?", (gid, *gids, rid))
+        c.execute(f"UPDATE reports SET group_id=? WHERE status='published' AND hidden=0 AND (group_id IN ({','.join('?' * len(gids))}) OR id=?)", (gid, *gids, rid))
     else:
         c.execute("UPDATE reports SET group_id=? WHERE id=?", (rid, rid))
 
@@ -720,12 +776,17 @@ def meta_set(k, v):
 
 
 def probe_duration(fp):
-    import subprocess
+    import subprocess, blur
     try:
-        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(fp)],
-                             capture_output=True, text=True, timeout=30).stdout.strip()
+        ap = os.path.abspath(str(fp))
+        blur.check_magic(ap)
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-protocol_whitelist", "file",
+             "-show_entries", "format=duration", "-of", "csv=p=0", "-i", ap],
+            capture_output=True, text=True, timeout=30,
+        ).stdout.strip()
         d = float(out)
-        return d if d > 0.5 else None   # still images report ~0.04 s
+        return d if math.isfinite(d) and d > 0.5 else None   # still images report ~0.04 s
     except (ValueError, Exception):
         return None
 
@@ -752,8 +813,6 @@ def enqueue(rid):
 
 
 # ---------- censoring engines (several machines share one queue) ----------
-# engines.conf in the DATA folder (data-real/ for the real server, so the test server never uses them): one engine per line, "user@host [ssh jump host]". Read at start, so it survives
-# restart-real.sh (which only copies WB_* variables). Without the file: WB_ENGINE_HOST / WB_ENGINE_JUMP as before.
 def engines():
     f = DATA / "engines.conf"
     if f.exists():
@@ -781,7 +840,7 @@ def engine_ok(host, jump, fresh=False):
         return ok
     try:
         jumps = ["-J", jump] if jump else []
-        ok = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", *jumps, host,
+        ok = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", *jumps, "--", host,
                              "command -v ffmpeg >/dev/null && test -x ~/wb-test/.venv/bin/python && test -f ~/wb-test/engine_cli.py"],
                             capture_output=True, timeout=30).returncode == 0
     except Exception:
@@ -812,9 +871,10 @@ def eta(c, r):
 def remote_process(rid, src, host, jump_host):
     """Run the censoring engine on another machine: copy in, process, copy results back, wipe remote.
     Raises EngineDown when the machine can't be reached (ssh/scp exit 255, timeout) so the job can go elsewhere."""
-    import subprocess
+    import subprocess, blur
+    blur.kind_of(str(src))   # validate format, magic bytes and dimensions BEFORE copying to remote engine
     jump = ["-J", jump_host] if jump_host else []
-    ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *jump, host]
+    ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *jump, "--", host]
     jd = f"wb-test/jobs/{rid}"
     def run(cmd, net=True):
         try:
@@ -827,10 +887,10 @@ def remote_process(rid, src, host, jump_host):
             raise
     try:
         run(ssh + [f"mkdir -p {jd}"])
-        run(["scp", "-q", "-o", "ConnectTimeout=10", *jump, str(src), f"{host}:{jd}/in"])
+        run(["scp", "-q", "-o", "ConnectTimeout=10", *jump, "--", str(src), f"{host}:{jd}/in"])
         r = run(ssh + [f"cd ~/wb-test && nice -n 10 .venv/bin/python -I engine_cli.py jobs/{rid}/in jobs/{rid}/{rid}"])
         info = json.loads(r.stdout.strip().splitlines()[-1])
-        run(["scp", "-q", "-o", "ConnectTimeout=10", *jump, f"{host}:{jd}/{rid}.*", str(MEDIA) + "/"])
+        run(["scp", "-q", "-o", "ConnectTimeout=10", *jump, "--", f"{host}:{jd}/{rid}.*", str(MEDIA) + "/"])
         return info["kind"], info["n"]
     finally:
         try:
@@ -842,8 +902,7 @@ def remote_process(rid, src, host, jump_host):
 def worker(engine=None):
     """One thread per engine machine (or one local thread), all taking jobs from the same queue."""
     host, jump = engine or (None, None)
-    if not host:
-        import blur
+    import blur
     while True:
         if host and not engine_ok(host, jump):
             time.sleep(30)   # this machine is off: leave the jobs to the others
@@ -856,9 +915,13 @@ def worker(engine=None):
         requeued = False
         t0 = time.time()
         with db() as c:
-            c.execute("UPDATE reports SET proc_started=? WHERE id=?", (t0, rid))
             row = c.execute("SELECT src_dur FROM reports WHERE id=?", (rid,)).fetchone()
-        src_dur = row["src_dur"] if row else None
+            if not row:
+                src.unlink(missing_ok=True)
+                WORK.task_done()
+                continue
+            c.execute("UPDATE reports SET proc_started=? WHERE id=?", (t0, rid))
+        src_dur = row["src_dur"]
         try:
             if host:
                 kind, n = remote_process(rid, src, host, jump)
@@ -868,16 +931,28 @@ def worker(engine=None):
             if kind == "video":
                 try:
                     import subprocess
-                    dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
-                                                str(MEDIA / f"{rid}.mp4")], capture_output=True, text=True, check=True).stdout.strip())
+                    dur = float(subprocess.run(
+                        ["ffprobe", "-v", "error", "-protocol_whitelist", "file",
+                         "-show_entries", "format=duration", "-of", "csv=p=0", "-i", os.path.abspath(str(MEDIA / f"{rid}.mp4"))],
+                        capture_output=True, text=True, check=True, timeout=30,
+                    ).stdout.strip())
                 except Exception:
                     dur = None
             with db() as c:
+                # Guard against report/account deletion while blurring was in flight: never leave orphan media on disk
+                still = c.execute("SELECT status FROM reports WHERE id=?", (rid,)).fetchone()
+                if not still:
+                    for f in MEDIA.glob(f"{rid}.*"):
+                        f.unlink(missing_ok=True)
+                    continue
                 c.execute("UPDATE reports SET media_kind=?, duration=? WHERE id=?", (kind, dur, rid))
             print(f"[processed] report {rid}: {kind}, {n} face boxes censored{' on ' + host if host else ''}", flush=True)
             print(f"[ai review] report {rid}: {review_report(rid)}", flush=True)   # before 'review' so the author sees the verdict at once
             with db() as c:
-                c.execute("UPDATE reports SET status='review' WHERE id=? AND status='processing'", (rid,))
+                still = c.execute("UPDATE reports SET status='review' WHERE id=? AND status='processing'", (rid,)).rowcount
+                if not still and not c.execute("SELECT 1 FROM reports WHERE id=?", (rid,)).fetchone():
+                    for f in MEDIA.glob(f"{rid}.*"):
+                        f.unlink(missing_ok=True)
             if src_dur and src_dur > 2:   # learn the real speed (EMA) so the next estimates get closer
                 seen = max(0.5, (time.time() - t0 - OVERHEAD) / min(src_dur, 180))
                 meta_set("rate", round(0.6 * meta_get("rate", DEFAULT_RATE) + 0.4 * seen, 3))
@@ -901,8 +976,8 @@ def worker(engine=None):
                     print("[engine stderr]", err[-2000:], flush=True)
                     lines = [l for l in err.strip().splitlines() if l.strip() and "WARN" not in l]
                     e = RuntimeError(lines[-1] if lines else str(e))
-                if "ffprobe" in str(e) or "Invalid data" in str(e) or "moov atom" in str(e):
-                    e = RuntimeError("Vidéo illisible (fichier vide ou abîmé)")
+                if "ffprobe" in str(e) or "Invalid data" in str(e) or "moov atom" in str(e) or "unsupported format" in str(e) or "disallowed media" in str(e):
+                    e = RuntimeError("Vidéo ou image invalide (format non pris en charge ou fichier abîmé)")
                 for f in MEDIA.glob(f"{rid}.*"):
                     f.unlink(missing_ok=True)
                 with db() as c:
@@ -922,8 +997,11 @@ def frames(rid, kind):
     if kind == "video":
         src = MEDIA / f"{rid}.mp4"
         try:
-            dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(src)],
-                                       capture_output=True, text=True, check=True).stdout.strip())
+            dur = float(subprocess.run(
+                ["ffprobe", "-v", "error", "-protocol_whitelist", "file",
+                 "-show_entries", "format=duration", "-of", "csv=p=0", "-i", os.path.abspath(str(src))],
+                capture_output=True, text=True, check=True, timeout=30,
+            ).stdout.strip())
         except Exception:
             dur = 3.0
         ts = [dur * f for f in (0.15, 0.5, 0.85)]
@@ -931,7 +1009,8 @@ def frames(rid, kind):
         src, ts = MEDIA / f"{rid}.jpg", [None]
     out = []
     for t in ts:
-        cmd = ["ffmpeg", "-v", "error", *(["-ss", f"{t:.2f}"] if t is not None else []), "-i", str(src),
+        cmd = ["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
+               *(["-ss", f"{t:.2f}"] if t is not None else []), "-i", os.path.abspath(str(src)),
                "-frames:v", "1", "-vf", "scale='min(640,iw)':-2", "-q:v", "5", "-f", "image2", "pipe:1"]
         b = subprocess.run(cmd, capture_output=True, timeout=60).stdout
         if b:
@@ -995,6 +1074,23 @@ def ai_seed(r):
     return ""
 
 
+def report_fingerprint(r, text_override=None):
+    """Hash ALL publishable report metadata so any edit (not just text) invalidates a prior AI verdict."""
+    payload = json.dumps({
+        "text": (text_override if text_override is not None else (r["text"] or "")).strip(),
+        "place": (r["place"] or "").strip(),
+        "involved": r["involved"] or "",
+        "tags": r["tags"] or "",
+        "injured": r["injured"] or "",
+        "role": r["role"] or "",
+        "violence": r["violence"],
+        "lat": round(r["lat"], 3) if r["lat"] is not None else None,
+        "lon": round(r["lon"], 3) if r["lon"] is not None else None,
+        "event_ts": int(r["event_ts"]) if r["event_ts"] is not None else None,
+    }, sort_keys=True)
+    return sha(payload)
+
+
 def review_report(rid):
     """Runs the vision check and stores {ai_json, ai_verdict, ai_text}. Verdict 'indisponible' when the AI can't answer."""
     import ai
@@ -1020,7 +1116,8 @@ def review_report(rid):
         print(f"[ai review] report {rid}: {e}", flush=True)
         a, v = None, "indisponible"
     with db() as c:
-        c.execute("UPDATE reports SET ai_json=?, ai_verdict=?, ai_text=? WHERE id=?", (json.dumps(a) if a else None, v, sha(text), rid))
+        c.execute("UPDATE reports SET ai_json=?, ai_verdict=?, ai_text=? WHERE id=?",
+                  (json.dumps(a) if a else None, v, report_fingerprint(r), rid))
     return v
 
 
@@ -1040,14 +1137,20 @@ def tell_friends(c, uid, text, report_id=None):
 
 def comment_out(x, me, owner, mod):
     """A comment as the viewer sees it. The name is shown only if its writer chose to show their pseudo."""
+    uid = me["id"] if me else None
     return {"id": x["id"], "body": x["body"], "created": x["created"], "name": (x["pseudo"] or "Témoin") if x["avatar_public"] else "Anonyme",
-            "author": x["user_id"] == owner, "mine": x["user_id"] == me["id"], "hidden": bool(x["hidden"]),
-            "can_delete": mod or me["id"] in (x["user_id"], owner)}
+            "author": x["user_id"] == owner, "mine": uid is not None and x["user_id"] == uid, "hidden": bool(x["hidden"]),
+            "can_delete": mod or (uid is not None and uid in (x["user_id"], owner))}
 
 
 def do_publish(c, r):
     c.execute("UPDATE reports SET status='published', published=? WHERE id=?", (time.time(), r["id"]))
-    tell_friends(c, r["user_id"], "{name} a publié une vidéo", report_id=r["id"])
+    if r["lat"] is not None and r["lon"] is not None and r["event_ts"] is not None:
+        assign_group(c, r["id"], r["lat"], r["lon"], r["event_ts"])
+    # Preserve anonymity: only notify friends about a published report if the author chose to show their public identity
+    u = c.execute("SELECT avatar_public FROM users WHERE id=?", (r["user_id"],)).fetchone()
+    if u and u["avatar_public"]:
+        tell_friends(c, r["user_id"], "{name} a publié une vidéo", report_id=r["id"])
     if r["orig_until_publish"] and not r["live_cid"]:   # imported video kept only until publication: back to the old rule
         for f in list(ORIG.glob(f"{r['id']}.*")) + [PTHUMB / f"{r['id']}.jpg"]:
             f.unlink(missing_ok=True)
@@ -1062,9 +1165,6 @@ def do_publish(c, r):
 
 # ---------- live ----------
 # ---------- blur at publication (data/settings.json {"blur_on_publish": true}) ----------
-# The engine is the bottleneck and most dossiers are never published: when this is on, a new video is NOT blurred at
-# upload. Its original is kept private (owner only, like lives) and blurred only when the owner asks to publish.
-# Imported originals are deleted once the video is published (lives keep theirs, as before).
 def settings():
     try:
         return json.loads((DATA / "settings.json").read_text())
@@ -1077,20 +1177,19 @@ PLAY_I = {"mjpeg": "jpg", "png": "png", "webp": "webp"}
 
 
 def browser_copy_ext(fp):
-    """Extension to keep the original under, if a phone browser can play it as is; None otherwise (HEVC, HEIC...)."""
-    import subprocess
+    """Extension to keep the original under, if a phone browser can play it as is; None otherwise (HEVC, HEIC, disallowed demuxer...)."""
+    import blur
     try:
-        info = json.loads(subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(fp)],
-                                         capture_output=True, text=True, timeout=60, check=True).stdout)
+        kind, info = blur.kind_of(str(fp))
     except Exception:
         return None
     vs = [x for x in info.get("streams", []) if x.get("codec_type") == "video"]
     if not vs:
         return None
     codec, fmt = vs[0].get("codec_name", ""), info.get("format", {}).get("format_name", "")
-    if codec in PLAY_I and float(info.get("format", {}).get("duration") or 0) < 0.5:
+    if kind == "image" and codec in PLAY_I:
         return PLAY_I[codec]
-    if codec in PLAY_V:
+    if kind == "video" and codec in PLAY_V:
         return "webm" if "webm" in fmt or "matroska" in fmt else "mp4" if "mp4" in fmt or "mov" in fmt else None
     return None
 
@@ -1098,12 +1197,20 @@ def browser_copy_ext(fp):
 def private_thumb(rid, src):
     """Small preview of the UNBLURRED original, for the owner's list only. Photos and very short clips have no frame
     at 0.5 s (ffmpeg then writes nothing without failing): fall back to the first frame."""
-    import subprocess
+    import subprocess, blur
+    ap = os.path.abspath(str(src))
+    try:
+        blur.check_magic(ap)
+    except Exception:
+        return
     out = PTHUMB / f"{rid}.jpg"
     for seek in (["-ss", "0.5"], []):
         try:
-            subprocess.run(["ffmpeg", "-v", "error", "-y", *seek, "-i", str(src), "-frames:v", "1", "-vf", "scale=480:-2", str(out)],
-                           capture_output=True, timeout=60)
+            subprocess.run(
+                ["ffmpeg", "-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file",
+                 *seek, "-i", ap, "-frames:v", "1", "-vf", "scale=480:-2", "-map_metadata", "-1", str(out)],
+                capture_output=True, timeout=60,
+            )
         except Exception:
             pass
         if out.exists() and out.stat().st_size > 0:
@@ -1128,7 +1235,7 @@ def keep_for_later(rid):
         return False
     dst = ORIG / f"{rid}.{ext}"
     import shutil
-    shutil.move(str(src), str(dst))   # originals/ lives on the NAS: a plain rename fails across disks ("Invalid cross-device link")
+    shutil.move(str(src), str(dst))   # originals/ may live on another volume: shutil.move works across filesystems
     private_thumb(rid, dst)
     kind = "image" if ext in ("jpg", "png", "webp") else "video"
     with db() as c:
@@ -1139,62 +1246,98 @@ def keep_for_later(rid):
 
 def live_finish(rid, auto=False):
     """Assembles the received chunks (contiguous from 0), keeps a private original, queues censoring."""
-    import shutil
-    d = LIVE / str(rid)
-    parts = sorted(d.glob("*.bin")) if d.exists() else []
-    seqs = [int(x.stem) for x in parts]
-    n = 0
-    while n in seqs:
-        n += 1
-    with db() as c:
-        r = c.execute("SELECT * FROM reports WHERE id=?", (rid,)).fetchone()
-        if not r or r["status"] != "live":
-            return None
-        if n == 0:
-            c.execute("UPDATE reports SET status='failed', fail_reason='Aucune image reçue' WHERE id=?", (rid,))
-            shutil.rmtree(d, ignore_errors=True)
-            return 0
-        ext = "mp4" if "mp4" in (r["live_mime"] or "") else "webm"
-        orig = ORIG / f"{rid}.{ext}"
-        with open(orig, "wb") as out:
-            for i in range(n):
-                out.write((d / f"{i:06d}.bin").read_bytes())
-        later = bool(settings().get("blur_on_publish"))
+    if not claim(f"livefin:{rid}"):
+        return None
+    try:
+        import shutil
+        d = LIVE / str(rid)
+        parts = sorted(d.glob("*.bin")) if d.exists() else []
+        seqs = [int(x.stem) for x in parts]
+        n = 0
+        while n in seqs:
+            n += 1
+        with db() as c:
+            r = c.execute("SELECT * FROM reports WHERE id=?", (rid,)).fetchone()
+            if not r or r["status"] != "live":
+                return None
+            if n == 0:
+                c.execute("UPDATE reports SET status='failed', fail_reason='Aucune image reçue' WHERE id=?", (rid,))
+                shutil.rmtree(d, ignore_errors=True)
+                return 0
+            ext = "mp4" if "mp4" in (r["live_mime"] or "") else "webm"
+            orig = ORIG / f"{rid}.{ext}"
+            with open(orig, "wb") as out:
+                for i in range(n):
+                    out.write((d / f"{i:06d}.bin").read_bytes())
+            later = bool(settings().get("blur_on_publish"))
+            if later:
+                c.execute("UPDATE reports SET status='review', media_kind='video' WHERE id=?", (rid,))
+            else:
+                prepare_from_original(rid, orig)
+                c.execute("UPDATE reports SET status='processing' WHERE id=?", (rid,))
+            if auto:
+                notify(c, r["user_id"], "live", "Votre live s'est arrêté : la vidéo reçue est sauvegardée", report_id=rid)
+        shutil.rmtree(d, ignore_errors=True)
         if later:
-            c.execute("UPDATE reports SET status='review', media_kind='video' WHERE id=?", (rid,))
+            private_thumb(rid, orig)
         else:
-            prepare_from_original(rid, orig)
-            c.execute("UPDATE reports SET status='processing' WHERE id=?", (rid,))
-        if auto:
-            notify(c, r["user_id"], "live", "Votre live s'est arrêté : la vidéo reçue est sauvegardée", report_id=rid)
-    shutil.rmtree(d, ignore_errors=True)
-    if later:
-        private_thumb(rid, orig)
-    else:
-        enqueue(rid)
-    return n
+            enqueue(rid)
+        return n
+    finally:
+        release(f"livefin:{rid}")
 
 
 def prepare_from_original(rid, orig):
     """MediaRecorder files have no duration/index: remux (no re-encode) so the censoring engine can read them.
     The kept original stays byte-for-byte what the phone sent."""
-    import shutil, subprocess
+    import shutil, subprocess, blur
+    ap = os.path.abspath(str(orig))
     tmp = UP / f"{rid}.fix{orig.suffix}"
     try:
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-fflags", "+genpts", "-i", str(orig), "-c", "copy", str(tmp)],
-                       check=True, capture_output=True, timeout=600)
+        blur.check_magic(ap)
+        subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file",
+             "-fflags", "+genpts", "-i", ap, "-c", "copy", str(tmp)],
+            check=True, capture_output=True, timeout=600,
+        )
         tmp.rename(UP / f"{rid}.orig")
     except Exception:
         tmp.unlink(missing_ok=True)
         shutil.copyfile(orig, UP / f"{rid}.orig")
 
 
+def sanitize_avatar_jpeg(raw):
+    """Validate and re-encode an avatar JPEG server-side to strip all EXIF/GPS/camera metadata and cap size."""
+    import subprocess
+    if len(raw) > 120_000 or raw[:3] != b"\xff\xd8\xff":
+        return None
+    try:
+        p = subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "pipe", "-f", "mjpeg", "-i", "pipe:0",
+             "-frames:v", "1", "-vf", "scale='min(256,iw)':'min(256,ih)':force_original_aspect_ratio=decrease",
+             "-map_metadata", "-1", "-q:v", "4", "-f", "image2", "pipe:1"],
+            input=raw, capture_output=True, timeout=15, check=True,
+        )
+        out = p.stdout
+        if out and out[:3] == b"\xff\xd8\xff" and len(out) <= 120_000:
+            return out
+    except Exception:
+        pass
+    return None
+
+
 def live_sweeper():
     while True:
         time.sleep(30)
         try:
+            now = time.time()
             with db() as c:
-                rows = c.execute("SELECT id FROM reports WHERE status='live' AND live_last < ?", (time.time() - LIVE_IDLE,)).fetchall()
+                rows = c.execute("SELECT id FROM reports WHERE status='live' AND live_last < ?", (now - LIVE_IDLE,)).fetchall()
+                # Periodic privacy & hygiene cleanup: expired sessions, replay cache, link tokens, and old daily views
+                c.execute("DELETE FROM sessions WHERE expires < ?", (now,))
+                c.execute("DELETE FROM tg_replay WHERE expires < ?", (now,))
+                c.execute("DELETE FROM tg_links WHERE created < ?", (now - 900,))
+                c.execute("DELETE FROM views WHERE day < ?", (int(now // 86400) - 2,))
             for r in rows:
                 print(f"[live] auto-finish {r['id']}: {live_finish(r['id'], auto=True)} chunks", flush=True)
         except Exception:
@@ -1206,12 +1349,12 @@ def check_fields(d, partial=False):
     out = {}
     if not partial or "lat" in d or "lon" in d:
         lat, lon = float(d["lat"]), float(d["lon"])
-        if not (-22 <= lat <= 52) or not (-180 <= lon <= 180):  # France + DOM-TOM
+        if not (math.isfinite(lat) and math.isfinite(lon) and -22 <= lat <= 52 and -180 <= lon <= 180):  # France + DOM-TOM
             raise ValueError("coords")
         out.update(lat=lat, lon=lon)
     if not partial or "event_ts" in d:
         ts = float(d["event_ts"])
-        if ts > time.time() + 300 or ts < time.time() - 2 * 365 * 86400:
+        if not math.isfinite(ts) or ts > time.time() + 300 or ts < time.time() - 2 * 365 * 86400:
             raise PermissionError("Date invalide.")
         out["event_ts"] = ts
     if not partial or "text" in d:
@@ -1219,12 +1362,12 @@ def check_fields(d, partial=False):
         if 0 < len(text) < 10:
             raise PermissionError("Décrivez ce que vous avez vu (10 caractères minimum), ou laissez vide pour l'instant.")
         if PII.search(text):
-            raise PermissionError("Retirez numéros de téléphone, emails et liens.")
+            raise PermissionError("Retirez numéros de téléphone, emails, plaques et liens.")
         out["text"] = text
     if not partial or "place" in d:
         place = str(d.get("place", "")).strip()[:80]
         if PII.search(place):
-            raise PermissionError("Retirez numéros de téléphone, emails et liens.")
+            raise PermissionError("Retirez numéros de téléphone, emails, plaques et liens.")
         out["place"] = place
     for k, allowed, dflt in (("involved", INVOLVED, "inconnu"), ("injured", INJ, "inconnu"), ("role", ROLES, "temoin")):
         if not partial or k in d:
@@ -1244,9 +1387,10 @@ def check_fields(d, partial=False):
 # ---------- serialization ----------
 def pub(c, r, viewer):
     sim = 0
+    limit = time.time() - DELAY_HOURS * 3600
     if r["group_id"]:
-        sim = c.execute("SELECT COUNT(*) FROM reports WHERE group_id=? AND id!=? AND status='published' AND hidden=0",
-                        (r["group_id"], r["id"])).fetchone()[0]
+        sim = c.execute("SELECT COUNT(*) FROM reports WHERE group_id=? AND id!=? AND status='published' AND hidden=0 AND published<=?",
+                        (r["group_id"], r["id"], limit)).fetchone()[0]
     mine = bool(viewer and viewer["id"] == r["user_id"])
     d = {"id": r["id"], "event_ts": r["event_ts"], "approx": bool(r["approx"]),
          "lat": round(r["lat"], 3) if r["lat"] is not None else None, "lon": round(r["lon"], 3) if r["lon"] is not None else None, "place": r["place"],
@@ -1265,14 +1409,14 @@ def pub(c, r, viewer):
     if mine:
         d["status"], d["fail_reason"] = r["status"], r["fail_reason"]
         d["ai"] = json.loads(r["ai_json"]) if r["ai_json"] else None
-        d["ai_verdict"], d["ai_stale"] = r["ai_verdict"], bool(r["ai_verdict"]) and r["ai_text"] != sha(r["text"] or "")
+        d["ai_verdict"], d["ai_stale"] = r["ai_verdict"], bool(r["ai_verdict"]) and r["ai_text"] != report_fingerprint(r)
         d["original"] = bool(r["keep_original"]) and any(f.is_file() for f in ORIG.glob(f"{r['id']}.*"))
         d["blurred"] = blurred_ready(r["id"]) if r["status"] in ("review", "moderation", "published", "rejected") else False
         d["pthumb"] = (PTHUMB / f"{r['id']}.jpg").exists()
         d["live"] = bool(r["live_cid"])
         d["mod_note"] = r["mod_note"]
         d["offtopic"], d["appeal"] = bool(r["offtopic"]), bool(r["appeal"])
-        d["shares"] = c.execute("SELECT COUNT(*) FROM shares WHERE report_id=? AND revoked=0", (r["id"],)).fetchone()[0]
+        d["shares"] = c.execute("SELECT COUNT(*) FROM shares WHERE report_id=? AND revoked=0 AND (expires IS NULL OR expires>?)", (r["id"], time.time())).fetchone()[0]
         d["exact"] = [r["lat"], r["lon"]]
         if r["status"] == "processing":
             left, ahead = eta(c, r)
@@ -1284,18 +1428,72 @@ def pub(c, r, viewer):
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def setup(self):
+        super().setup()
+        try:
+            self.request.settimeout(30)
+        except Exception:
+            pass
+
     def log_message(self, *a):
         pass
 
     # --- plumbing
+    def _cookie_get(self, name):
+        m = re.search(rf"(?:^|;\s*){re.escape(name)}=([\w.-]+)", self.headers.get("Cookie", ""))
+        return m.group(1) if m else ""
+
+    def _cookie_flags(self, max_age, http_only=True):
+        s = "; HttpOnly" if http_only else ""
+        sec = "; Secure" if PUBLIC.startswith("https") else ""
+        return f"{s}; SameSite=Lax; Path=/; Max-Age={int(max_age)}{sec}"
+
+    def _csp(self, profile, nonce=None):
+        n = f" 'nonce-{nonce}'" if nonce else ""
+        if profile == "app":
+            return (f"default-src 'self'; script-src 'self'{n} https://telegram.org; "
+                    "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; "
+                    "media-src 'self' blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; "
+                    "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org; base-uri 'self'; object-src 'none'")
+        if profile == "login":
+            return (f"default-src 'self'; script-src 'self'{n}; style-src 'self' 'unsafe-inline'; "
+                    "img-src 'self' data:; font-src 'self'; connect-src 'self'; "
+                    "frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
+        if profile == "admin":
+            return (f"default-src 'self'; script-src 'self'{n}; style-src 'self' 'unsafe-inline'; "
+                    "img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self'; "
+                    "frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
+        if profile == "share":
+            return (f"default-src 'self'; script-src 'self'{n}; style-src 'self' 'unsafe-inline'; "
+                    "img-src 'self'; media-src 'self'; connect-src 'self'; "
+                    "frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
+        return "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+
+    def send_html(self, code, raw_bytes, profile="app", extra=None):
+        nonce = secrets.token_urlsafe(16)
+        body = raw_bytes.replace(b"__CSP_NONCE__", nonce.encode())
+        hdrs = [("Content-Security-Policy", self._csp(profile, nonce))]
+        if profile != "app":
+            hdrs.append(("X-Frame-Options", "DENY"))
+        if extra:
+            hdrs.extend(extra)
+        return self.send(code, body, "text/html; charset=utf-8", extra=hdrs)
+
     def send(self, code, obj, ctype="application/json", extra=None):
-        body = obj if isinstance(obj, bytes) else json.dumps(obj).encode()
+        body = obj if isinstance(obj, bytes) else json.dumps(obj, allow_nan=False).encode()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(self), payment=(), usb=()")
+        has_csp = any(k.lower() == "content-security-policy" for k, _ in (extra or []))
+        if not has_csp:
+            if ctype.startswith("image/svg+xml"):
+                self.send_header("Content-Security-Policy", "default-src 'none'; sandbox")
+            elif ctype == "application/json":
+                self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
         for k, v in (extra or []):
             self.send_header(k, v)
         self.end_headers()
@@ -1307,80 +1505,115 @@ class H(BaseHTTPRequestHandler):
             raise ValueError("content-type")
         n = int(self.headers.get("Content-Length") or 0)
         # a profile photo travels as base64 in JSON (up to ~120 KB of JPEG): only that route gets a bigger limit
-        if n > (200_000 if urlparse(self.path).path in ("/api/account/profile", "/api/account/avatar") else 20000):
-            raise ValueError("too large")
+        limit = 200_000 if urlparse(self.path).path in ("/api/account/profile", "/api/account/avatar") else 20000
+        if n < 0 or n > limit:
+            raise ValueError("size")
         return json.loads(self.rfile.read(n) or b"{}")
 
     def origin_ok(self):
         o = self.headers.get("Origin")
-        return not o or urlparse(o).netloc == self.headers.get("Host")
+        if o:
+            return urlparse(o).netloc == self.headers.get("Host")
+        sfs = (self.headers.get("Sec-Fetch-Site") or "").lower()
+        return sfs not in ("cross-site",)
 
     def ip(self):
         peer = self.client_address[0]
-        if peer == "192.168.0.246":   # reverse proxy on the LAN: every remote visitor would otherwise share one rate-limit bucket
+        if peer in TRUSTED_PROXIES:
             return self.headers.get("X-Real-IP") or peer
         if peer == "127.0.0.1":   # cloudflared (Cloudflare Tunnel) runs on this box and sets the visitor address itself
             return self.headers.get("CF-Connecting-IP") or peer
         return peer
 
     def user(self):
-        ck = self.headers.get("Cookie", "")
-        m = re.search(r"wb_session=([\w-]+)", ck)
-        if not m:
+        tok = self._cookie_get("wb_session")
+        if not tok:
             return None
         with db() as c:
             return c.execute("SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>?",
-                             (sha(m.group(1)), time.time())).fetchone()
+                             (sha(tok), time.time())).fetchone()
 
     def start_session(self, uid):
         tok = secrets.token_urlsafe(32)
         with db() as c:
             c.execute("INSERT INTO sessions VALUES(?,?,?)", (sha(tok), uid, time.time() + SESSION_DAYS * 86400))
-        return [("Set-Cookie", f"wb_session={tok}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SESSION_DAYS * 86400}" + ("; Secure" if PUBLIC.startswith("https") else ""))]
+        return [("Set-Cookie", f"wb_session={tok}" + self._cookie_flags(SESSION_DAYS * 86400))]
 
     def finish_link(self, cookies):
-        """Sign-in by fetch() can lose its cookie on iPhone (Safari / in-app browsers): hand the same cookie again on a real page navigation."""
+        """Sign-in by fetch() can lose its cookie on iPhone (Safari / in-app browsers): hand the same cookie again on a real page navigation.
+        Bound to an HttpOnly wb_fin cookie set on the POST response to prevent Login CSRF."""
         now = time.time()
-        for k in [k for k, v in FINISH.items() if v[1] < now]:
-            FINISH.pop(k, None)
         k = secrets.token_urlsafe(18)
-        FINISH[k] = (cookies, now + 120)
-        return "/auth/finish?k=" + k
+        with _finish_lock:
+            for old_k in [ok for ok, v in FINISH.items() if v[1] < now]:
+                FINISH.pop(old_k, None)
+            if len(FINISH) >= 2000:
+                FINISH.pop(next(iter(FINISH)), None)
+            FINISH[k] = (cookies, now + 120)
+        bind_cookie = ("Set-Cookie", f"wb_fin={k}" + self._cookie_flags(120))
+        return "/auth/finish?k=" + k, bind_cookie
 
     def redirect(self, loc, extra=()):
         self.send_response(302)
+        for k, v in (extra or ()):
+            self.send_header(k, v)
         self.send_header("Location", loc)
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Length", "0")
-        for k, v in extra:
-            self.send_header(k, v)
         self.end_headers()
 
     def ban_gate(self, me):
         """Returns a ban dict if this account or device is banned. Also remembers which devices an account uses."""
         dev = device_hash(self.headers)
+        now = time.time()
         with db() as c:
-            if me and dev and _dev_seen.get((me["id"], dev), 0) < time.time() - 600:
-                _dev_seen[(me["id"], dev)] = time.time()
-                c.execute("INSERT OR REPLACE INTO devices VALUES(?,?,?)", (me["id"], dev, time.time()))
+            if me and dev:
+                need_write = False
+                with _dev_lock:
+                    if len(_dev_seen) > 10000:
+                        for dk in [k for k, t in _dev_seen.items() if now - t > 3600]:
+                            _dev_seen.pop(dk, None)
+                    if _dev_seen.get((me["id"], dev), 0) < now - 600:
+                        _dev_seen[(me["id"], dev)] = now
+                        need_write = True
+                if need_write:
+                    c.execute("INSERT OR REPLACE INTO devices VALUES(?,?,?)", (me["id"], dev, now))
             return active_ban(c, me, dev)
 
+    def _provided_admin_token(self, q):
+        hdr = (self.headers.get("X-Admin-Token") or "").strip()
+        if hdr:
+            return hdr
+        auth = (self.headers.get("Authorization") or "").strip()
+        if auth.lower().startswith("bearer "):
+            return auth[7:].strip()
+        if ALLOW_QUERY_ADMIN_TOKEN:
+            return (q.get("t") or [""])[0]
+        return ""
+
     def admin_ok(self, q):
-        if ADMIN_TOKEN and secrets.compare_digest((q.get("t") or [""])[0], ADMIN_TOKEN):
-            return True
+        tok = self._provided_admin_token(q)
+        if tok:
+            if is_limited(self.ip(), "admin-tok-fail", 10, 900):
+                return False
+            if ADMIN_TOKEN and secrets.compare_digest(tok, ADMIN_TOKEN):
+                return True
+            limited(self.ip(), "admin-tok-fail", 10, 900)
+            return False
         return is_admin(self.user())
 
     # --- GET
     def gate_open(self, p, q):
         """True when a visitor with no session may still have this path."""
-        if p == "/robots.txt" or (SHARE_OPEN and SHARE_PATH.fullmatch(p)) or (DEV and p.startswith("/dev/")) or dl_valid(p, q) or p in ("/login", "/auth/telegram-web", "/auth/finish", "/fonts/barlow-condensed-600.woff2", "/fonts/barlow-condensed-700.woff2", "/icons/favicon.svg", "/style.css"):
+        if p == "/robots.txt" or (SHARE_OPEN and SHARE_PATH.fullmatch(p)) or (DEV and p.startswith("/dev/")) or dl_valid(p, q) or p in ("/login", "/admin.html", "/auth/telegram-web", "/auth/finish", "/fonts/barlow-condensed-600.woff2", "/fonts/barlow-condensed-700.woff2", "/icons/favicon.svg", "/style.css"):
             return True
         return self.admin_ok(q)
 
     def gate_refuse(self, p):
         hdr = [("WWW-Authenticate", 'Telegram realm="Temoin"'), ("X-Robots-Tag", "noindex, nofollow")]
         if p in ("/", "/index.html"):
-            return self.send(401, GATE_STUB, "text/html; charset=utf-8", extra=hdr)
+            return self.send_html(401, GATE_STUB, profile="app", extra=hdr)
         return self.send(401, {"error": "Telegram requis."}, extra=hdr)
 
     def via_http(self):
@@ -1391,8 +1624,11 @@ class H(BaseHTTPRequestHandler):
         return '"http"' in v or v.strip() == "http"
 
     def to_https(self):
+        # Always redirect to the configured PUBLIC host (never trust the client Host header)
+        target_host = urlparse(PUBLIC).netloc or "temoin.eu"
+        safe_path = self.path if self.path.startswith("/") and not self.path.startswith("//") else "/"
         self.send_response(308)
-        self.send_header("Location", "https://" + (self.headers.get("Host") or "temoin.eu").split(":")[0] + self.path)
+        self.send_header("Location", f"https://{target_host}{safe_path}")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", "0")
         self.end_headers()
@@ -1408,7 +1644,11 @@ class H(BaseHTTPRequestHandler):
             m = re.search(r"(?:^|;\s*)wb_ref=([0-9A-F]{8})", self.headers.get("Cookie") or "")
             if not m:
                 return
-            r = c.execute("SELECT id FROM users WHERE friend_code=?", (m.group(1),)).fetchone()   # same connection as the INSERT
+            code = m.group(1)
+            r = c.execute("SELECT id FROM users WHERE ref_code=?", (code,)).fetchone()
+            if not r:
+                # Backwards compatibility for previously printed /r/ links before ref_code separation
+                r = c.execute("SELECT id FROM users WHERE ref_code IS NULL AND friend_code=?", (code,)).fetchone()
             if r and r["id"] != uid:
                 c.execute("UPDATE users SET invited_by=? WHERE id=? AND invited_by IS NULL", (r["id"], uid))
         except Exception:
@@ -1420,33 +1660,54 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q, p = parse_qs(u.query), u.path
         if re.fullmatch(r"/[rR]/[0-9A-Fa-f]{8}", p):
-            return self.redirect("/", extra=[("Set-Cookie", f"wb_ref={p[3:].upper()}; SameSite=Lax; Path=/; Max-Age=2592000" + ("; Secure" if PUBLIC.startswith("https") else ""))])
+            return self.redirect("/", extra=[("Set-Cookie", f"wb_ref={p[3:].upper()}" + self._cookie_flags(2592000, http_only=True))])
         if not self.user() and not self.gate_open(p, q):
             return self.gate_refuse(p)
         if p == "/login":
             if self.user():
                 return self.redirect("/")
-            return self.send(200, login_page(), "text/html; charset=utf-8", extra=[("Cache-Control", "no-store"), ("X-Robots-Tag", "noindex, nofollow")])
-        if p == "/auth/finish":   # one-time link right after an email sign-in: sets the session cookie on a normal navigation
-            ent = FINISH.pop((q.get("k") or [""])[0], None)
+            nonce = secrets.token_urlsafe(16)
+            st_cookie = ("Set-Cookie", f"wb_oauth_state={nonce}.{oauth_state_token(nonce)}" + self._cookie_flags(600))
+            return self.send_html(200, login_page(), profile="login", extra=[("X-Robots-Tag", "noindex, nofollow"), st_cookie])
+        if p == "/auth/finish":   # one-time link right after a web sign-in, bound to HttpOnly wb_fin cookie
+            k = (q.get("k") or [""])[0]
+            fin_ck = self._cookie_get("wb_fin")
+            clear_fin = ("Set-Cookie", "wb_fin=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax")
+            if not k or not fin_ck or not hmac.compare_digest(k, fin_ck):
+                return self.redirect("/login" if not self.user() else "/", extra=[clear_fin])
+            with _finish_lock:
+                ent = FINISH.pop(k, None)
             if not ent or ent[1] < time.time():
-                return self.redirect("/login" if not self.user() else "/")
-            return self.redirect("/", extra=ent[0])
-        if p == "/auth/telegram-web":   # Telegram Login Widget landing: same account as the bot (key sha("telegram:<id>"))
+                return self.redirect("/login" if not self.user() else "/", extra=[clear_fin])
+            return self.redirect("/", extra=list(ent[0]) + [clear_fin])
+        if p == "/auth/telegram-web":   # Telegram Login Widget landing (CSRF state + anti-replay + no silent overwrite)
+            if self.user():
+                return self.redirect("/")
             if limited(self.ip(), "tg-login", 20, 600):
                 return self.send(429, {"error": "Trop d'essais."})
-            tid = tg_widget_id(q)
+            st_raw = self._cookie_get("wb_oauth_state")
+            clear_st = ("Set-Cookie", "wb_oauth_state=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax")
+            parts = st_raw.split(".", 1)
+            if len(parts) != 2 or not hmac.compare_digest(parts[1], oauth_state_token(parts[0])):
+                return self.redirect("/login?e=1", extra=[clear_st])
+            tid, rhash = tg_widget_id(q)
             if tid is None:
-                return self.redirect("/login?e=1")
+                return self.redirect("/login?e=1", extra=[clear_st])
             with db() as c:
-                u = c.execute("SELECT * FROM users WHERE provider_key=? OR alt_key=?", (sha(f"telegram:{tid}"), sha(f"telegram:{tid}"))).fetchone()
+                now = time.time()
+                c.execute("DELETE FROM tg_replay WHERE expires < ?", (now,))
+                try:
+                    c.execute("INSERT INTO tg_replay VALUES(?,?)", (rhash, now + TG_WEB_MAX_AGE + 60))
+                except sqlite3.IntegrityError:
+                    return self.redirect("/login?e=1", extra=[clear_st])
+                u = find_user_by_raw_id(c, f"telegram:{tid}")
                 if u and active_ban(c, u, None):
-                    return self.redirect("/login?e=1")
+                    return self.redirect("/login?e=1", extra=[clear_st])
                 uid = u["id"] if u else c.execute("INSERT INTO users(provider,provider_key,totp_ok,created) VALUES('telegram',?,1,?)",
-                                                  (sha(f"telegram:{tid}"), time.time())).lastrowid
+                                                  (hmac_id(f"telegram:{tid}"), now)).lastrowid
                 if not u:
                     self.ref_new(uid, c)
-            return self.redirect("/", extra=self.start_session(uid))
+            return self.redirect("/", extra=self.start_session(uid) + [clear_st])
         me = self.user() if p.startswith(("/api", "/media", "/thumb", "/original", "/pthumb", "/favatar", "/ravatar")) else None
         if p == "/api/status":   # announcements + scheduled maintenance: the app keeps a copy for offline use
             with db() as c:
@@ -1455,8 +1716,7 @@ class H(BaseHTTPRequestHandler):
             b = self.ban_gate(me)
             if b:
                 return self.send(403, {"error": "Accès suspendu.", "ban": b})
-        # An account is required. Still open: status/me, sign-in routes, private share links (/s/, for a relative or a lawyer),
-        # and moderators using the admin token.
+        # An account is required. Still open: status/me, sign-in routes, private share links (/s/), and moderators using admin auth.
         if not me and (p.startswith(("/api/", "/media/", "/thumb/", "/ravatar/")) and p not in ("/api/status", "/api/me")) and not self.admin_ok(q):
             return self.send(401, {"error": "Connexion requise."})
         if p == "/api/me":
@@ -1466,15 +1726,23 @@ class H(BaseHTTPRequestHandler):
             with db() as c:
                 un = c.execute("SELECT COUNT(*) FROM notifs WHERE user_id=? AND read=0", (me["id"],)).fetchone()[0]
             who = {"email": me["email"], "provider": me["provider"], "mfa": None if me["provider"] else (me["mfa"] or "totp"),
-                   "avatar_public": bool(me["avatar_public"]), "has_avatar": bool(me["avatar_public"]) and (AVATARS / f"{me['id']}.jpg").exists(), "has_login": me["provider"] == "email" or bool(me["alt_key"] and me["pwhash"]), "pseudo": me["pseudo"], "onboarded": bool(me["onboarded"] or me["pseudo"])}
-            with db() as c:   # personal invite link /r/<code> and how many people joined with it
-                code = me["friend_code"]
+                   "has_password": me["pwhash"] is not None, "totp_enabled": bool(me["totp_secret"] and me["totp_ok"]),
+                   "avatar_public": bool(me["avatar_public"]), "has_avatar": bool(me["avatar_public"]) and (AVATARS / f"{me['id']}.jpg").exists(),
+                   "has_login": me["provider"] == "email" or bool(me["alt_key"] and me["pwhash"]), "pseudo": me["pseudo"], "onboarded": bool(me["onboarded"] or me["pseudo"])}
+            with db() as c:   # personal invite link /r/<code> (separate from private friend_code)
+                code = me["ref_code"]
                 if not code:
-                    code = secrets.token_hex(4).upper()
-                    c.execute("UPDATE users SET friend_code=? WHERE id=?", (code, me["id"]))
+                    for _ in range(5):
+                        cand = secrets.token_hex(4).upper()
+                        try:
+                            c.execute("UPDATE users SET ref_code=? WHERE id=?", (cand, me["id"]))
+                            code = cand
+                            break
+                        except sqlite3.IntegrityError:
+                            continue
                 who["ref"], who["invites"] = code, invites(c, me["id"])
                 who["ref_step"], who["ref_max"] = REF_STEP, REF_MAX
-            with db() as c:   # the first 200 accounts: "Témoin fondateur" on their profile (a small thank-you, nothing else)
+            with db() as c:   # the first 200 accounts: "Témoin fondateur" on their profile
                 rank = c.execute("SELECT COUNT(*) FROM users WHERE id<=?", (me["id"],)).fetchone()[0]
             if rank <= 200:
                 who["founder"] = rank
@@ -1484,14 +1752,15 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, {"user": who, "unread": un, "auth": auth, "storage": {"used": unpublished_bytes(me["id"]), "limit": STORAGE_LIMIT}})
         if p == "/api/reports":
             return self.search(q, me)
-        if p == "/api/signals":   # quick pins reported from the camera screen: shown on the map for SIGNAL_TTL seconds, nobody's name attached
+        if p == "/api/signals":   # quick pins reported from the camera screen: rounded (~100m) for privacy
             with db() as c:
                 c.execute("DELETE FROM signals WHERE created<?", (time.time() - 7200,))
                 rows = c.execute("SELECT id,user_id,kind,lat,lon,created FROM signals WHERE created>? ORDER BY id DESC LIMIT 300", (time.time() - SIGNAL_TTL,)).fetchall()
             out = []
             for r in rows:   # "confirmé" = how many different people reported the same thing within 300 m (names never sent)
-                who = {x["user_id"] for x in rows if x["kind"] == r["kind"] and haversine(r["lat"], r["lon"], x["lat"], x["lon"]) <= 300}
-                out.append({"id": r["id"], "kind": r["kind"], "lat": r["lat"], "lon": r["lon"], "created": r["created"], "n": len(who)})
+                rlat, rlon = round(r["lat"], 3), round(r["lon"], 3)
+                who = {x["user_id"] for x in rows if x["kind"] == r["kind"] and haversine(rlat, rlon, round(x["lat"], 3), round(x["lon"], 3)) <= 300}
+                out.append({"id": r["id"], "kind": r["kind"], "lat": rlat, "lon": rlon, "created": r["created"], "n": len(who)})
             return self.send(200, {"signals": out, "ttl": SIGNAL_TTL, "now": time.time()})
         m = re.fullmatch(r"/api/reports/(\d+)/upload", p)
         if m:
@@ -1505,6 +1774,8 @@ class H(BaseHTTPRequestHandler):
             part = UP / f"{rid}.part"
             return self.send(200, {"offset": part.stat().st_size if part.exists() else 0, "total": r["upload_total"], "status": r["status"]})
         if p == "/api/alerts":
+            if not me:
+                return self.send(401, {"error": "login"})
             with db() as c:
                 r = c.execute("SELECT kinds FROM tg_alerts WHERE user_id=?", (me["id"],)).fetchone()
             return self.send(200, {"linked": bool(r), "kinds": (r["kinds"] if r else "all"), "bot": (secret_lines(".tg-bot-name") or [""])[0].lstrip("@")})
@@ -1520,8 +1791,14 @@ class H(BaseHTTPRequestHandler):
             with db() as c:
                 code = me["friend_code"]
                 if not code:
-                    code = secrets.token_hex(4).upper()
-                    c.execute("UPDATE users SET friend_code=? WHERE id=?", (code, me["id"]))
+                    for _ in range(5):
+                        cand = secrets.token_hex(4).upper()
+                        try:
+                            c.execute("UPDATE users SET friend_code=? WHERE id=?", (cand, me["id"]))
+                            code = cand
+                            break
+                        except sqlite3.IntegrityError:
+                            continue
                 out = []
                 for f in c.execute("SELECT * FROM friends WHERE a=? OR b=?", (me["id"], me["id"])).fetchall():
                     other = f["b"] if f["a"] == me["id"] else f["a"]
@@ -1573,17 +1850,19 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/liked":
             if not me:
                 return self.send(401, {"error": "login"})
+            limit = time.time() - DELAY_HOURS * 3600
             with db() as c:
                 rows = c.execute("SELECT r.* FROM likes l JOIN reports r ON r.id=l.report_id WHERE l.user_id=? AND r.status='published' "
-                                 "AND r.hidden=0 ORDER BY l.created DESC", (me["id"],)).fetchall()
+                                 "AND r.hidden=0 AND r.published<=? ORDER BY l.created DESC", (me["id"], limit)).fetchall()
                 return self.send(200, {"reports": [pub(c, r, me) for r in rows]})
         if p == "/api/stats":
+            limit = time.time() - DELAY_HOURS * 3600
             with db() as c:
                 w = time.time() - 7 * 86400
-                n7 = c.execute("SELECT COUNT(*) FROM reports WHERE status='published' AND hidden=0 AND event_ts>?", (w,)).fetchone()[0]
-                tot = c.execute("SELECT COUNT(*) FROM reports WHERE status='published' AND hidden=0").fetchone()[0]
-                grp = c.execute("SELECT COUNT(*) FROM (SELECT group_id FROM reports WHERE status='published' AND hidden=0 "
-                                "GROUP BY group_id HAVING COUNT(*)>1)").fetchone()[0]
+                n7 = c.execute("SELECT COUNT(*) FROM reports WHERE status='published' AND hidden=0 AND published<=? AND event_ts>?", (limit, w)).fetchone()[0]
+                tot = c.execute("SELECT COUNT(*) FROM reports WHERE status='published' AND hidden=0 AND published<=?", (limit,)).fetchone()[0]
+                grp = c.execute("SELECT COUNT(*) FROM (SELECT group_id FROM reports WHERE status='published' AND hidden=0 AND published<=? "
+                                "GROUP BY group_id HAVING COUNT(*)>1)", (limit,)).fetchone()[0]
             return self.send(200, {"week": n7, "total": tot, "multi_groups": grp})
         m = re.fullmatch(r"/api/reports/(\d+)/author", p)
         if m:
@@ -1601,16 +1880,18 @@ class H(BaseHTTPRequestHandler):
         if m:
             rid = int(m.group(1))
             with db() as c:
-                r = c.execute("SELECT user_id,status,hidden FROM reports WHERE id=?", (rid,)).fetchone()
-                if not r or r["status"] != "published" or (r["hidden"] and r["user_id"] != me["id"]):
+                r = c.execute("SELECT user_id,status,hidden,published FROM reports WHERE id=?", (rid,)).fetchone()
+                mine = bool(r and me and r["user_id"] == me["id"])
+                mod = self.admin_ok(q)
+                if not r or (not mine and not mod and not is_public_visible(r)):
                     return self.send(404, {"error": "not found"})
                 rows = c.execute("SELECT m.*, u.pseudo, u.avatar_public FROM comments m JOIN users u ON u.id=m.user_id WHERE m.report_id=? "
                                  "ORDER BY m.created DESC LIMIT 200", (rid,)).fetchall()
-                mod = is_admin(me)
-                out = [comment_out(x, me, r["user_id"], mod) for x in reversed(rows) if mod or not x["hidden"] or x["user_id"] == me["id"]]
+                uid = me["id"] if me else None
+                out = [comment_out(x, me, r["user_id"], mod) for x in reversed(rows) if mod or not x["hidden"] or (uid is not None and x["user_id"] == uid)]
             return self.send(200, {"comments": out})
         if p == "/api/admin/comments":
-            if not is_admin(me):
+            if not self.admin_ok(q):
                 return self.send(403, {"error": "forbidden"})
             with db() as c:
                 rows = c.execute("SELECT m.*, u.pseudo, u.avatar_public, r.user_id AS owner, (SELECT COUNT(*) FROM comment_flags f WHERE f.comment_id=m.id) AS nflags "
@@ -1620,20 +1901,23 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, {"comments": out})
         m = re.fullmatch(r"/api/reports/(\d+)", p)
         if m:
+            limit = time.time() - DELAY_HOURS * 3600
             with db() as c:
                 r = c.execute("SELECT * FROM reports WHERE id=?", (int(m.group(1)),)).fetchone()
-                mine = r and me and me["id"] == r["user_id"]
-                if not r or (not mine and (r["status"] != "published" or r["hidden"])):
+                mine = bool(r and me and me["id"] == r["user_id"])
+                if not r or (not mine and not is_public_visible(r)):
                     return self.send(404, {"error": "not found"})
-                if not mine and r["status"] == "published":
-                    viewer = f"u{me['id']}" if me else "a" + sha(self.ip() + self.headers.get("User-Agent", ""))[:16]
-                    cur = c.execute("INSERT OR IGNORE INTO views VALUES(?,?,?)", (r["id"], viewer, int(time.time() // 86400)))
+                if not mine and is_public_visible(r):
+                    day = int(time.time() // 86400)
+                    raw_viewer = f"u{me['id']}" if me else "a:" + self.ip() + ":" + self.headers.get("User-Agent", "")
+                    viewer = hmac_id(f"view:{day}:{raw_viewer}")[:24]
+                    cur = c.execute("INSERT OR IGNORE INTO views VALUES(?,?,?)", (r["id"], viewer, day))
                     if cur.rowcount:
                         c.execute("UPDATE reports SET views=views+1 WHERE id=?", (r["id"],))
                         r = c.execute("SELECT * FROM reports WHERE id=?", (r["id"],)).fetchone()
                 d = pub(c, r, me)
-                sims = c.execute("SELECT * FROM reports WHERE group_id=? AND id!=? AND status='published' AND hidden=0 "
-                                 "ORDER BY event_ts", (r["group_id"], r["id"])).fetchall()
+                sims = c.execute("SELECT * FROM reports WHERE group_id=? AND id!=? AND status='published' AND hidden=0 AND published<=? "
+                                 "ORDER BY event_ts", (r["group_id"], r["id"], limit)).fetchall()
                 d["similar_reports"] = [pub(c, s, me) for s in sims]
                 if me and mine:
                     d["witness_threads"] = c.execute("SELECT COUNT(*) FROM threads WHERE report_id=?", (r["id"],)).fetchone()[0]
@@ -1673,6 +1957,8 @@ class H(BaseHTTPRequestHandler):
             ct = {".mp4": "video/mp4", ".webm": "video/webm", ".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}.get(fs[0].suffix, "application/octet-stream")
             return self.serve_file(fs[0], ct, private=True)
         if p == "/api/account/myavatar":
+            if not me:
+                return self.send(401, {"error": "login"})
             fp = AVATARS / f"{me['id']}.jpg"
             if not me["avatar_public"] or not fp.is_file():
                 return self.send(404, {"error": "not found"})
@@ -1691,9 +1977,9 @@ class H(BaseHTTPRequestHandler):
         if m:
             rid = int(m.group(1))
             with db() as c:
-                r = c.execute("SELECT r.user_id, r.status, r.hidden, u.avatar_public FROM reports r JOIN users u ON u.id=r.user_id WHERE r.id=?", (rid,)).fetchone()
+                r = c.execute("SELECT r.user_id, r.status, r.hidden, r.published, u.avatar_public FROM reports r JOIN users u ON u.id=r.user_id WHERE r.id=?", (rid,)).fetchone()
             fp = AVATARS / f"{r['user_id']}.jpg" if r else None
-            if not r or r["status"] != "published" or r["hidden"] or not r["avatar_public"] or not fp.is_file():
+            if not r or not is_public_visible(r) or not r["avatar_public"] or not fp.is_file():
                 return self.send(404, {"error": "not found"})
             return self.serve_file(fp, "image/jpeg")
         m = re.fullmatch(r"/pthumb/(\d+)", p)
@@ -1714,14 +2000,8 @@ class H(BaseHTTPRequestHandler):
             if not u:
                 return self.send(404, {"error": "no such user"})
             to = (q.get("to") or ["/"])[0]
-            to = to if to.startswith("/") else "/"
-            self.send_response(302)
-            for k, v in self.start_session(u["id"]):
-                self.send_header(k, v)
-            self.send_header("Location", "/#" + to)
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-            return
+            to = to if to.startswith("/") and not to.startswith("//") else "/"
+            return self.redirect("/#" + to, extra=self.start_session(u["id"]))
         if p == "/api/admin/bans":
             if not self.admin_ok(q):
                 return self.send(403, {"error": "forbidden"})
@@ -1789,20 +2069,13 @@ class H(BaseHTTPRequestHandler):
         fp = (STATIC / f).resolve()
         if STATIC.resolve() not in fp.parents or not fp.is_file():
             return self.send(404, {"error": "not found"})
-        ct = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json",
+        if fp.suffix == ".html":
+            prof = "admin" if fp.name == "admin.html" else "share" if fp.name == "share.html" else "app"
+            return self.send_html(200, fp.read_bytes(), profile=prof)
+        ct = {".js": "text/javascript", ".css": "text/css", ".json": "application/json",
               ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".webp": "image/webp",
               ".woff2": "font/woff2"}.get(fp.suffix, "application/octet-stream")
         return self.send(200, fp.read_bytes(), ct)
-
-    def redirect(self, to, extra=None):
-        self.send_response(302)
-        for k, v in (extra or []):
-            self.send_header(k, v)
-        self.send_header("Location", to)
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
-        self.send_header("Content-Length", "0")
-        self.end_headers()
 
     def admin_action(self, p, d):
         now = time.time()
@@ -1819,6 +2092,8 @@ class H(BaseHTTPRequestHandler):
                 if is_admin(u):
                     return self.send(400, {"error": "Impossible de bannir un compte modérateur."})
                 hours = float(d.get("hours") or 0)
+                if not math.isfinite(hours) or hours < 0:
+                    raise ValueError("hours")
                 until = now + hours * 3600 if hours > 0 else None
                 reason = str(d.get("reason", "")).strip()[:200]
                 label = u["email"] or f"Compte {(u['provider'] or '').capitalize()} n°{u['id']}"
@@ -1852,7 +2127,7 @@ class H(BaseHTTPRequestHandler):
                 lat = lon = None
                 if d.get("lat") is not None and d.get("lon") is not None:   # optional place (e.g. a demonstration)
                     lat, lon = float(d["lat"]), float(d["lon"])
-                    if not (-22 <= lat <= 52 and -180 <= lon <= 180):
+                    if not (math.isfinite(lat) and math.isfinite(lon) and -22 <= lat <= 52 and -180 <= lon <= 180):
                         return self.send(400, {"error": "Lieu invalide."})
                 place = str(d.get("place", "")).strip()[:80] or None
                 aid = c.execute("INSERT INTO announcements(title,body,urgent,created,lat,lon,place) VALUES(?,?,?,?,?,?,?)",
@@ -1865,7 +2140,7 @@ class H(BaseHTTPRequestHandler):
                     c.execute("UPDATE maintenance SET removed=1 WHERE id=?", (int(d["remove"]),))
                     return self.send(200, {"ok": True})
                 start, end = float(d["start"]), float(d["end"])
-                if not (now - 3600 < end and start < end and end - start <= 7 * 86400):
+                if not (math.isfinite(start) and math.isfinite(end) and now - 3600 < end and start < end and end - start <= 7 * 86400):
                     return self.send(400, {"error": "Dates invalides (7 jours maximum)."})
                 msg = str(d.get("message", "")).strip()[:300] or "Témoin est en maintenance."
                 c.execute("INSERT INTO maintenance(start,end,message,created) VALUES(?,?,?,?)", (start, end, msg, now))
@@ -1875,14 +2150,17 @@ class H(BaseHTTPRequestHandler):
     # --- "Prévenir un proche": a secret, revocable read-only link to one dossier (live or finished)
     def share_get(self, token, what):
         with db() as c:
-            s = c.execute("SELECT * FROM shares WHERE token_hash=? AND revoked=0", (sha(token),)).fetchone()
+            s = c.execute("SELECT * FROM shares WHERE token_hash=? AND revoked=0 AND (expires IS NULL OR expires>?)",
+                          (sha(token), time.time())).fetchone()
             r = c.execute("SELECT * FROM reports WHERE id=?", (s["report_id"],)).fetchone() if s else None
+            if r and active_ban(c, {"id": r["user_id"]}, None):
+                r = None
         if not r:
-            return self.send(404, b"<!doctype html><meta charset=utf-8><title>Lien expir\xc3\xa9</title><body style='font:16px system-ui;background:#0b0c0e;color:#eee;padding:40px'>Ce lien n'existe pas ou a \xc3\xa9t\xc3\xa9 r\xc3\xa9voqu\xc3\xa9.", "text/html; charset=utf-8")
+            return self.send_html(404, b"<!doctype html><meta charset=utf-8><title>Lien expir\xc3\xa9</title><body style='font:16px system-ui;background:#0b0c0e;color:#eee;padding:40px'>Ce lien n'existe pas ou a \xc3\xa9t\xc3\xa9 r\xc3\xa9voqu\xc3\xa9.", profile="share")
         rid = r["id"]
         if what == "":
             fp = STATIC / "share.html"
-            return self.send(200, fp.read_bytes(), "text/html; charset=utf-8", extra=[("X-Robots-Tag", "noindex")])
+            return self.send_html(200, fp.read_bytes(), profile="share", extra=[("X-Robots-Tag", "noindex")])
         orig = sorted(ORIG.glob(f"{rid}.*"))
         parts = self.live_prefix(rid)
         if what == "/info":
@@ -1891,10 +2169,11 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, {"status": r["status"], "live": r["status"] == "live", "started": r["event_ts"],
                                    "last": r["live_last"], "received": received, "lat": r["lat"], "lon": r["lon"],
                                    "place": r["place"], "text": r["text"], "has_video": has_video, "now": time.time(),
-                                   "image": not (parts or orig) and r["media_kind"] == "image"})
+                                   "image": (bool(orig) and orig[0].suffix in (".jpg", ".png", ".webp")) or (not (parts or orig) and r["media_kind"] == "image")})
         # video: what reached the server, unblurred (the author chose to send it to this person)
         if orig:
-            return self.serve_file(orig[0], "video/mp4" if orig[0].suffix == ".mp4" else "video/webm", private=True)
+            ct = {".mp4": "video/mp4", ".webm": "video/webm", ".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}.get(orig[0].suffix, "application/octet-stream")
+            return self.serve_file(orig[0], ct, private=True)
         if parts:
             return self.serve_parts(parts, "video/mp4" if "mp4" in (r["live_mime"] or "") else "video/webm")
         for ext, ct in (("mp4", "video/mp4"), ("jpg", "image/jpeg")):
@@ -1919,6 +2198,7 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(sum(sizes)))
         self.send_header("Cache-Control", "private, no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
         try:
             for x in parts:
@@ -1932,7 +2212,7 @@ class H(BaseHTTPRequestHandler):
         if not r or r["status"] not in ("review", "published", "moderation", "rejected"):
             return self.send(404, {"error": "not found"})
         mine = me and me["id"] == r["user_id"]
-        if not mine and (r["status"] != "published" or r["hidden"]) and not (
+        if not mine and not is_public_visible(r) and not (
                 r["status"] in ("moderation", "published", "rejected") and self.admin_ok(parse_qs(urlparse(self.path).query))):   # moderators never see private dossiers
             return self.send(404, {"error": "not found"})
         if what == "thumb":
@@ -1968,6 +2248,7 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "private, no-store" if private else "private, max-age=300")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
         if name:
             self.send_header("Content-Disposition", f'attachment; filename="{name}"')
         if code == 206:
@@ -1990,7 +2271,7 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.via_http():
             return self.to_https()
-        m = re.fullmatch(r"/api/reports/(\d+)/(publish|prepare|retry|describe)", urlparse(self.path).path)
+        m = re.fullmatch(r"/api/reports/(\d+)/(publish|prepare|retry|describe|media)", urlparse(self.path).path)
         if not m:
             return self.handle_post()
         key = f"r:{m.group(1)}:{m.group(2)}"
@@ -2014,9 +2295,9 @@ class H(BaseHTTPRequestHandler):
 
     def post(self, p, q):
         ip = self.ip()
-        if p not in ("/auth/telegram", "/auth/web-register", "/auth/web-login") and not (DEV and p.startswith("/dev/")) and not self.user() and not self.admin_ok(q):   # admin panel actions carry ?t=
+        if p not in ("/auth/telegram", "/auth/web-register", "/auth/web-login") and not (DEV and p.startswith("/dev/")) and not self.user() and not self.admin_ok(q):   # admin panel actions carry X-Admin-Token
             return self.gate_refuse(p)
-        if p != "/api/logout" and not p.startswith("/dev/"):
+        if p not in ("/api/logout", "/api/account/logout-all") and not p.startswith("/dev/"):
             b = self.ban_gate(self.user())
             if b:
                 return self.send(403, {"error": "Accès suspendu.", "ban": b})
@@ -2026,9 +2307,10 @@ class H(BaseHTTPRequestHandler):
             tid = tg_check(self.json().get("initData", ""))
             if tid is None:
                 return self.send(401, {"error": "Connexion Telegram refusée."})
-            key = sha(f"telegram:{tid}")
+            raw_id = f"telegram:{tid}"
+            key = hmac_id(raw_id)
             with db() as c:
-                u = c.execute("SELECT * FROM users WHERE provider_key=? OR alt_key=?", (key, key)).fetchone()
+                u = find_user_by_raw_id(c, raw_id)
                 b = active_ban(c, u, None) if u else None
                 if b:
                     return self.send(403, {"error": "Accès suspendu.", "ban": b})
@@ -2043,28 +2325,43 @@ class H(BaseHTTPRequestHandler):
                 return self.send(401, {"error": "login"})
             d = self.json()
             pw = str(d.get("password", ""))
-            key = login_key(d.get("email"))
+            raw_id = login_raw(d.get("email"))
+            key = hmac_id(raw_id) if raw_id else None
             if not key or not 8 <= len(pw) <= 200:
                 return self.send(400, {"error": "Email ou pseudo invalide (pseudo : 3 à 24 lettres, chiffres, . _ -), ou mot de passe trop court (8 caractères minimum)."})
-            if limited(ip, "web-auth", 15, 900) or limited(key[:24], "web-auth-acct", 8, 900):
+            if limited(ip, "web-auth", 15, 900) or limited(f"{ip}:{key[:24]}", "web-auth-acct", 8, 900):
                 return self.send(429, {"error": "Trop d'essais, réessayez dans quelques minutes."})
             with db() as c:
                 if me["provider"] == "email" or me["alt_key"]:
                     return self.send(409, {"error": "Ce compte a déjà une connexion email ou pseudo."})
-                x = c.execute("SELECT * FROM users WHERE (provider='email' AND provider_key=?) OR alt_key=?", (key, key)).fetchone()
+                x = find_user_by_raw_id(c, raw_id, provider="email")
                 if d.get("mode") != "connect":
                     if x:
                         return self.send(409, {"error": "Un compte existe déjà avec cet identifiant."})
                     salt = os.urandom(16)
                     c.execute("UPDATE users SET alt_key=?, salt=?, pwhash=? WHERE id=?", (key, salt, pw_hash(pw, salt), me["id"]))
                     return self.send(200, {"ok": True})
-                good = pw_hash(pw, x["salt"] if x and x["salt"] else _DUMMY_SALT)
-                if not x or not x["pwhash"] or not hmac.compare_digest(good, bytes(x["pwhash"])):
+                ok, rehash = pw_verify(pw, x["salt"] if x else None, x["pwhash"] if x else None)
+                if not x or not ok:
                     return self.send(401, {"error": "Identifiant ou mot de passe incorrect."})
+                b = active_ban(c, x, None)
+                if b:
+                    return self.send(403, {"error": "Accès suspendu.", "ban": b})
+                if x["totp_secret"]:
+                    code = str(d.get("code") or "").strip()
+                    if not code:
+                        return self.send(200, {"need_totp": True})
+                    st = totp_verify(x["totp_secret"], code, x["last_step"])
+                    if st is None:
+                        return self.send(401, {"error": "Code 2FA invalide."})
+                    c.execute("UPDATE users SET last_step=? WHERE id=?", (st, x["id"]))
                 if x["provider"] != "email" or x["alt_key"]:
                     return self.send(409, {"error": "Cet identifiant est déjà lié à un compte Telegram."})
                 if c.execute("SELECT COUNT(*) FROM reports WHERE user_id=?", (me["id"],)).fetchone()[0]:
                     return self.send(409, {"error": "Ce compte Telegram contient déjà des vidéos : utilisez un autre identifiant."})
+                if rehash:
+                    ns = os.urandom(16)
+                    c.execute("UPDATE users SET salt=?, pwhash=? WHERE id=?", (ns, pw_hash(pw, ns), x["id"]))
                 c.execute("DELETE FROM sessions WHERE user_id=?", (me["id"],))   # the new, empty Telegram account is absorbed by the email account
                 c.execute("DELETE FROM users WHERE id=?", (me["id"],))
                 c.execute("UPDATE users SET alt_key=? WHERE id=?", (me["provider_key"], x["id"]))
@@ -2073,30 +2370,45 @@ class H(BaseHTTPRequestHandler):
         if p in ("/auth/web-register", "/auth/web-login"):
             d = self.json()
             pw = str(d.get("password", ""))
-            key = login_key(d.get("email"))
+            raw_id = login_raw(d.get("email"))
+            key = hmac_id(raw_id) if raw_id else None
             if not key or not 8 <= len(pw) <= 200:
                 return self.send(400, {"error": "Email ou pseudo invalide (pseudo : 3 à 24 lettres, chiffres, . _ -), ou mot de passe trop court (8 caractères minimum)."})
-            if limited(ip, "web-auth", 15, 900) or limited(key[:24], "web-auth-acct", 8, 900):
+            if limited(ip, "web-auth", 15, 900) or limited(f"{ip}:{key[:24]}", "web-auth-acct", 8, 900):
                 return self.send(429, {"error": "Trop d'essais, réessayez dans quelques minutes."})
             with db() as c:
-                u = c.execute("SELECT * FROM users WHERE (provider='email' AND provider_key=?) OR alt_key=?", (key, key)).fetchone()
+                u = find_user_by_raw_id(c, raw_id, provider="email")
                 if p == "/auth/web-register":
                     if u:
-                        return self.send(409, {"error": "Ce compte existe déjà : connectez-vous."})
+                        # Same work to avoid timing differences and generic message to reduce account enumeration
+                        pw_verify(pw, None, None)
+                        return self.send(400, {"error": "Impossible de créer ce compte. Si vous avez déjà un compte, connectez-vous."})
                     salt = os.urandom(16)
                     uid = c.execute("INSERT INTO users(provider,provider_key,salt,pwhash,totp_ok,created) VALUES('email',?,?,?,1,?)",
                                     (key, salt, pw_hash(pw, salt), time.time())).lastrowid
                     self.ref_new(uid, c)
                 else:
-                    good = pw_hash(pw, u["salt"] if u and u["salt"] else _DUMMY_SALT)   # same work whether or not the account exists
-                    if not u or not u["pwhash"] or not hmac.compare_digest(good, bytes(u["pwhash"])):
+                    ok, rehash = pw_verify(pw, u["salt"] if u else None, u["pwhash"] if u else None)
+                    if not u or not ok:
                         return self.send(401, {"error": "Identifiant ou mot de passe incorrect."})
                     b = active_ban(c, u, None)
                     if b:
                         return self.send(403, {"error": "Accès suspendu.", "ban": b})
+                    if u["totp_secret"]:
+                        code = str(d.get("code") or "").strip()
+                        if not code:
+                            return self.send(200, {"need_totp": True})
+                        st = totp_verify(u["totp_secret"], code, u["last_step"])
+                        if st is None:
+                            return self.send(401, {"error": "Code 2FA invalide."})
+                        c.execute("UPDATE users SET last_step=? WHERE id=?", (st, u["id"]))
+                    if rehash:
+                        ns = os.urandom(16)
+                        c.execute("UPDATE users SET salt=?, pwhash=? WHERE id=?", (ns, pw_hash(pw, ns), u["id"]))
                     uid = u["id"]
             ck = self.start_session(uid)
-            return self.send(200, {"ok": True, "next": self.finish_link(ck)}, extra=ck)
+            nxt, fin_ck = self.finish_link(ck)
+            return self.send(200, {"ok": True, "next": nxt}, extra=ck + [fin_ck])
         m = re.fullmatch(r"/api/reports/(\d+)/media", p)
         if m:
             return self.upload(int(m.group(1)), q)
@@ -2107,11 +2419,18 @@ class H(BaseHTTPRequestHandler):
         if not self.user() and p.startswith("/api/") and limited(ip, "anon", 120, 600):   # logged-out traffic only: bots, not people
             return self.send(429, {"error": "Trop de requêtes, réessayez dans quelques minutes."})
         if p == "/api/logout":
-            ck = re.search(r"wb_session=([\w-]+)", self.headers.get("Cookie", ""))
-            if ck:
+            tok = self._cookie_get("wb_session")
+            if tok:
                 with db() as c:
-                    c.execute("DELETE FROM sessions WHERE token_hash=?", (sha(ck.group(1)),))
-            return self.send(200, {"ok": True}, extra=[("Set-Cookie", "wb_session=; Max-Age=0; Path=/")])
+                    c.execute("DELETE FROM sessions WHERE token_hash=?", (sha(tok),))
+            return self.send(200, {"ok": True}, extra=[("Set-Cookie", "wb_session=" + self._cookie_flags(0))])
+        if p == "/api/account/logout-all":
+            me = self.user()
+            if not me:
+                return self.send(401, {"error": "Connexion requise."})
+            with db() as c:
+                c.execute("DELETE FROM sessions WHERE user_id=?", (me["id"],))
+            return self.send(200, {"ok": True}, extra=[("Set-Cookie", "wb_session=" + self._cookie_flags(0))])
         # ---- AI assistant (account required, rate limited)
         if p in ("/api/ai/chat", "/api/ai/describe"):
             if not self.user():
@@ -2191,6 +2510,40 @@ class H(BaseHTTPRequestHandler):
             with db() as c:
                 c.execute("UPDATE users SET onboarded=1 WHERE id=?", (me["id"],))
             return self.send(200, {"ok": True})
+        if p == "/api/account/totp":
+            if limited(f"u{me['id']}", "totp", 10, 900):
+                return self.send(429, {"error": "Trop de tentatives, réessayez plus tard."})
+            act = str(d.get("action") or "")
+            if act == "setup":
+                sec = base64.b32encode(os.urandom(20)).decode("ascii")
+                return self.send(200, {"secret": sec, "uri": f"otpauth://totp/Temoin?secret={sec}&issuer=Temoin"})
+            if act == "enable":
+                if me["pwhash"] is not None:
+                    ok, _ = pw_verify(str(d.get("password", "")), me["salt"], me["pwhash"])
+                    if not ok:
+                        return self.send(401, {"error": "Mot de passe incorrect."})
+                sec = re.sub(r"\s+", "", str(d.get("secret", ""))).upper()
+                if not re.fullmatch(r"[A-Z2-7]{32}", sec):
+                    return self.send(400, {"error": "Secret 2FA invalide."})
+                st = totp_verify(sec, str(d.get("code", "")), 0)
+                if st is None:
+                    return self.send(400, {"error": "Code 2FA invalide."})
+                with db() as c:
+                    c.execute("UPDATE users SET totp_secret=?, last_step=? WHERE id=?", (sec, st, me["id"]))
+                return self.send(200, {"ok": True, "enabled": True})
+            if act == "disable":
+                if me["pwhash"] is not None:
+                    ok, _ = pw_verify(str(d.get("password", "")), me["salt"], me["pwhash"])
+                    if not ok:
+                        return self.send(401, {"error": "Mot de passe incorrect."})
+                if me["totp_secret"]:
+                    st = totp_verify(me["totp_secret"], str(d.get("code", "")), me["last_step"])
+                    if st is None:
+                        return self.send(401, {"error": "Code 2FA invalide."})
+                with db() as c:
+                    c.execute("UPDATE users SET totp_secret=NULL, last_step=0 WHERE id=?", (me["id"],))
+                return self.send(200, {"ok": True, "enabled": False})
+            return self.send(400, {"error": "Action invalide."})
         if p in ("/api/account/avatar", "/api/account/profile"):
             # what other people see above the owner's PUBLISHED videos: nothing (default), or pseudo + optional photo
             fp = AVATARS / f"{me['id']}.jpg"
@@ -2208,7 +2561,10 @@ class H(BaseHTTPRequestHandler):
                     raw = base64.b64decode(img.split(",", 1)[1], validate=True)
                     if len(raw) > 120_000 or raw[:3] != b"\xff\xd8\xff":
                         return self.send(400, {"error": "Image trop lourde ou invalide."})
-                    fp.write_bytes(raw)
+                    clean = sanitize_avatar_jpeg(raw)
+                    if not clean:
+                        return self.send(400, {"error": "Image JPEG invalide."})
+                    fp.write_bytes(clean)
                 else:
                     fp.unlink(missing_ok=True)
             if not pub_:
@@ -2222,7 +2578,8 @@ class H(BaseHTTPRequestHandler):
             if limited(ip, "acctdel", 5, 3600):
                 return self.send(429, {"error": "Trop de tentatives, réessayez plus tard."})
             if me["pwhash"] is not None:
-                if not hmac.compare_digest(hash_pw(str(d.get("password", "")), me["salt"]), me["pwhash"]):
+                ok, _ = pw_verify(str(d.get("password", "")), me["salt"], me["pwhash"])
+                if not ok:
                     return self.send(401, {"error": "Mot de passe incorrect."})
             elif str(d.get("confirm", "")).strip().upper() != "SUPPRIMER":
                 return self.send(400, {"error": "Tapez SUPPRIMER pour confirmer."})
@@ -2240,18 +2597,21 @@ class H(BaseHTTPRequestHandler):
                     c.execute("DELETE FROM notifs WHERE thread_id=?", (tid,))
                 c.execute("DELETE FROM threads WHERE author_id=? OR witness_id=?", (uid, uid))
                 c.execute("UPDATE reports SET likes=MAX(0, likes-1) WHERE id IN (SELECT report_id FROM likes WHERE user_id=?)", (uid,))
+                c.execute("UPDATE reports SET flags=MAX(0, flags-1) WHERE id IN (SELECT report_id FROM flags WHERE user_id=?)", (uid,))
                 c.execute("DELETE FROM friends WHERE a=? OR b=?", (uid, uid))
                 c.execute("DELETE FROM comment_flags WHERE comment_id IN (SELECT id FROM comments WHERE user_id=?) OR user_id=?", (uid, uid))
-                for t in ("comments", "likes", "follows", "tg_alerts", "tg_links", "notifs", "sessions", "devices", "email_codes"):
+                c.execute("DELETE FROM bans WHERE kind='user' AND target=?", (str(uid),))
+                c.execute("UPDATE users SET invited_by=NULL WHERE invited_by=?", (uid,))
+                for t in ("comments", "likes", "flags", "signals", "follows", "tg_alerts", "tg_links", "notifs", "sessions", "devices", "email_codes"):
                     c.execute(f"DELETE FROM {t} WHERE user_id=?", (uid,))
                 c.execute("DELETE FROM users WHERE id=?", (uid,))
             (AVATARS / f"{uid}.jpg").unlink(missing_ok=True)
             print(f"[account] user {uid} deleted ({len(rids)} dossiers)", flush=True)
-            return self.send(200, {"ok": True}, extra=[("Set-Cookie", "wb_session=; Max-Age=0; Path=/")])
+            return self.send(200, {"ok": True}, extra=[("Set-Cookie", "wb_session=" + self._cookie_flags(0))])
         if p == "/api/alerts/link":
             if limited(ip, "alink", 10, 3600):
                 return self.send(429, {"error": "Trop de tentatives, réessayez plus tard."})
-            code = secrets.token_urlsafe(9)
+            code = secrets.token_urlsafe(16)
             with db() as c:
                 c.execute("DELETE FROM tg_links WHERE created<? OR user_id=?", (time.time() - 900, me["id"]))
                 c.execute("INSERT INTO tg_links(code,user_id,created) VALUES(?,?,?)", (code, me["id"], time.time()))
@@ -2270,7 +2630,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/follows":
             label = str(d.get("label", "")).strip()[:40] or "Ma zone"
             lat, lon, rk = float(d["lat"]), float(d["lon"]), float(d["radius_km"])
-            if not (-90 <= lat <= 90 and -180 <= lon <= 180) or rk not in FOLLOW_RADII:
+            if not (math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180) or rk not in FOLLOW_RADII:
                 raise ValueError("follow")
             with db() as c:
                 if c.execute("SELECT COUNT(*) FROM follows WHERE user_id=?", (me["id"],)).fetchone()[0] >= 10:
@@ -2300,8 +2660,8 @@ class H(BaseHTTPRequestHandler):
             if len(body) < 5:
                 return self.send(400, {"error": "Écrivez quelques mots."})
             with db() as c:
-                r = c.execute("SELECT id,user_id,status,hidden FROM reports WHERE id=?", (rid,)).fetchone()
-                if not r or r["status"] != "published" or r["hidden"]:
+                r = c.execute("SELECT id,user_id,status,hidden,published FROM reports WHERE id=?", (rid,)).fetchone()
+                if not is_public_visible(r):
                     return self.send(404, {"error": "not found"})
                 if r["user_id"] == me["id"]:
                     return self.send(400, {"error": "C'est votre propre signalement."})
@@ -2345,13 +2705,13 @@ class H(BaseHTTPRequestHandler):
                 return self.send(413, {"error": "Stockage plein : 2 Go de vidéos non publiées. Publiez ou supprimez des vidéos dans « Mes vidéos »."})
             lat, lon = d.get("lat"), d.get("lon")
             lat, lon = (float(lat), float(lon)) if lat is not None and lon is not None else (None, None)
-            if lat is not None and not (-22 <= lat <= 52 and -180 <= lon <= 180):
+            if lat is not None and not (math.isfinite(lat) and math.isfinite(lon) and -22 <= lat <= 52 and -180 <= lon <= 180):
                 lat = lon = None
             try:
                 ts = float(d.get("event_ts") or time.time())
             except (TypeError, ValueError):
                 ts = time.time()
-            ts = ts if time.time() - 2 * 365 * 86400 < ts <= time.time() + 300 else time.time()
+            ts = ts if math.isfinite(ts) and time.time() - 2 * 365 * 86400 < ts <= time.time() + 300 else time.time()
             key = f"post:{me['id']}"
             if not claim(key):
                 return self.send(429, {"error": "Envoi déjà en cours."})
@@ -2361,8 +2721,6 @@ class H(BaseHTTPRequestHandler):
                         return self.send(429, {"error": "Plusieurs envois sont déjà en attente : terminez-les ou supprimez-les dans « Mes vidéos »."})
                     rid = c.execute("INSERT INTO reports(user_id,created,event_ts,approx,lat,lon,place,involved,tags,injured,role,text,status,violence) "
                                     "VALUES(?,?,?,0,?,?,'','inconnu','','inconnu','temoin','','awaiting_media',NULL)", (me["id"], time.time(), ts, lat, lon)).lastrowid
-                    if lat is not None:
-                        assign_group(c, rid, lat, lon, ts)
                 return self.send(200, {"id": rid})
             finally:
                 release(key)
@@ -2371,6 +2729,8 @@ class H(BaseHTTPRequestHandler):
                 f = check_fields(d)
             except PermissionError as e:
                 return self.send(400, {"error": str(e)})
+            if unpublished_bytes(me["id"]) >= STORAGE_LIMIT:
+                return self.send(413, {"error": "Stockage plein : 2 Go de vidéos non publiées. Publiez ou supprimez des vidéos dans « Mes vidéos »."})
             key = f"post:{me['id']}"
             if not claim(key):
                 return self.send(429, {"error": "Envoi déjà en cours."})
@@ -2390,7 +2750,6 @@ class H(BaseHTTPRequestHandler):
                     (me["id"], time.time(), f["event_ts"], f["approx"], f["lat"], f["lon"], f["place"], f["involved"], f["tags"],
                      f["injured"], f["role"], f["text"]))
                 rid = cur.lastrowid
-                assign_group(c, rid, f["lat"], f["lon"], f["event_ts"])
               return self.send(200, {"id": rid})
             finally:
               release(key)
@@ -2409,9 +2768,6 @@ class H(BaseHTTPRequestHandler):
                     return self.send(400, {"error": "Ce signalement ne peut plus être modifié."})
                 if f:
                     c.execute(f"UPDATE reports SET {', '.join(k + '=?' for k in f)} WHERE id=?", (*f.values(), rid))
-                r = c.execute("SELECT * FROM reports WHERE id=?", (rid,)).fetchone()
-                if ("lat" in f or "event_ts" in f) and r["lat"] is not None:
-                    assign_group(c, rid, r["lat"], r["lon"], r["event_ts"])
             return self.send(200, {"ok": True})
         if p == "/api/signal":
             if not me:
@@ -2423,13 +2779,14 @@ class H(BaseHTTPRequestHandler):
                 lat, lon = float(d.get("lat")), float(d.get("lon"))
             except (TypeError, ValueError):
                 return self.send(400, {"error": "Position inconnue."})
-            if kind not in SIGNAL_KINDS or not (-22 <= lat <= 52 and -180 <= lon <= 180):
+            if kind not in SIGNAL_KINDS or not (math.isfinite(lat) and math.isfinite(lon) and -22 <= lat <= 52 and -180 <= lon <= 180):
                 return self.send(400, {"error": "Signalement invalide."})
+            rlat, rlon = round(lat, 3), round(lon, 3)
             with db() as c:
                 if c.execute("SELECT COUNT(*) FROM signals WHERE user_id=? AND created>?", (me["id"], time.time() - 120)).fetchone()[0] >= 3:
                     return self.send(429, {"error": "Déjà signalé, patientez un instant."})
-                sid = c.execute("INSERT INTO signals(user_id,kind,lat,lon,created) VALUES(?,?,?,?,?)", (me["id"], kind, lat, lon, time.time())).lastrowid
-            threading.Thread(target=alert_signal, args=(me["id"], kind, lat, lon), daemon=True).start()
+                sid = c.execute("INSERT INTO signals(user_id,kind,lat,lon,created) VALUES(?,?,?,?,?)", (me["id"], kind, rlat, rlon, time.time())).lastrowid
+            threading.Thread(target=alert_signal, args=(me["id"], kind, rlat, rlon), daemon=True).start()
             return self.send(200, {"ok": True, "id": sid, "ttl": SIGNAL_TTL})
         if p == "/api/live/start":
             if limited(ip, "live", 30, 3600):
@@ -2442,10 +2799,10 @@ class H(BaseHTTPRequestHandler):
             mime = str(d.get("mime", "video/webm"))[:60]
             lat, lon = d.get("lat"), d.get("lon")
             lat, lon = (float(lat), float(lon)) if lat is not None and lon is not None else (None, None)
-            if lat is not None and not (-22 <= lat <= 52 and -180 <= lon <= 180):
+            if lat is not None and not (math.isfinite(lat) and math.isfinite(lon) and -22 <= lat <= 52 and -180 <= lon <= 180):
                 lat = lon = None
             ts = float(d.get("started") or time.time())
-            ts = ts if time.time() - 86400 < ts <= time.time() + 300 else time.time()
+            ts = ts if math.isfinite(ts) and time.time() - 86400 < ts <= time.time() + 300 else time.time()
             with db() as c:
                 r = c.execute("SELECT id FROM reports WHERE user_id=? AND live_cid=?", (me["id"], cid)).fetchone()
                 if r:
@@ -2453,8 +2810,6 @@ class H(BaseHTTPRequestHandler):
                 rid = c.execute("INSERT INTO reports(user_id,created,event_ts,approx,lat,lon,place,involved,tags,injured,role,text,status,"
                                 "keep_original,live_cid,live_last,live_mime,media_kind,violence) VALUES(?,?,?,0,?,?,'','inconnu','','inconnu','temoin','',"
                                 "'live',1,?,?,?,'video',NULL)", (me["id"], time.time(), ts, lat, lon, cid, time.time(), mime)).lastrowid
-                if lat is not None:
-                    assign_group(c, rid, lat, lon, ts)
                 tell_friends(c, me["id"], "{name} vient de lancer un live : il ou elle est peut-être en danger")
             return self.send(200, {"id": rid})
         m = re.fullmatch(r"/api/reports/(\d+)/retry", p)
@@ -2485,6 +2840,7 @@ class H(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/reports/(\d+)/share(/revoke)?", p)
         if m:
             rid = int(m.group(1))
+            now = time.time()
             with db() as c:
                 r = c.execute("SELECT user_id,status FROM reports WHERE id=?", (rid,)).fetchone()
                 if not r or r["user_id"] != me["id"]:
@@ -2492,17 +2848,18 @@ class H(BaseHTTPRequestHandler):
                 if m.group(2):
                     c.execute("UPDATE shares SET revoked=1 WHERE report_id=?", (rid,))
                     return self.send(200, {"ok": True})
-                if c.execute("SELECT COUNT(*) FROM shares WHERE report_id=? AND revoked=0", (rid,)).fetchone()[0] >= 5:
+                if c.execute("SELECT COUNT(*) FROM shares WHERE report_id=? AND revoked=0 AND (expires IS NULL OR expires>?)", (rid, now)).fetchone()[0] >= 5:
                     return self.send(400, {"error": "5 liens actifs maximum : révoquez-les d'abord."})
                 tok = secrets.token_urlsafe(24)
-                c.execute("INSERT INTO shares(report_id,token_hash,created) VALUES(?,?,?)", (rid, sha(tok), time.time()))
-            return self.send(200, {"token": tok, "path": "s/" + tok})
+                exp = now + SHARE_TTL
+                c.execute("INSERT INTO shares(report_id,token_hash,created,expires) VALUES(?,?,?,?)", (rid, sha(tok), now, exp))
+            return self.send(200, {"token": tok, "path": "s/" + tok, "expires": exp})
         m = re.fullmatch(r"/api/reports/(\d+)/like", p)
         if m:
             rid = int(m.group(1))
             with db() as c:
-                r = c.execute("SELECT status,hidden FROM reports WHERE id=?", (rid,)).fetchone()
-                if not r or r["status"] != "published" or r["hidden"]:
+                r = c.execute("SELECT status,hidden,published FROM reports WHERE id=?", (rid,)).fetchone()
+                if not is_public_visible(r):
                     return self.send(404, {"error": "not found"})
                 if c.execute("DELETE FROM likes WHERE report_id=? AND user_id=?", (rid, me["id"])).rowcount:
                     liked = False
@@ -2524,19 +2881,29 @@ class H(BaseHTTPRequestHandler):
             if limited(ip, "aidesc", 12, 3600):
                 return self.send(429, {"error": "Trop de demandes, réessayez dans un moment."})
             import ai
-            ctx = f"Impliqués : {d.get('involved') or r['involved']} ; tags : {d.get('tags') or r['tags']} ; rôle : {r['role']} ; " + ai_when_where(r)
+            inv = d.get("involved") if d.get("involved") in INVOLVED else r["involved"]
+            raw_tags = d.get("tags")
+            if isinstance(raw_tags, list):
+                tgs = ",".join(t for t in raw_tags if t in TAGS) or r["tags"]
+            elif isinstance(raw_tags, str):
+                tgs = ",".join(t.strip() for t in raw_tags.split(",") if t.strip() in TAGS) or r["tags"]
+            else:
+                tgs = r["tags"]
+            ctx = f"Impliqués : {inv} ; tags : {tgs} ; rôle : {r['role']} ; " + ai_when_where(r)
+            in_text = str(d.get("text") or r["text"] or "")[:2000]
             try:
-                desc, a = ai.describe_and_verify(frames(rid, r["media_kind"]), str(d.get("text") or r["text"] or ""), ctx)
+                desc, a = ai.describe_and_verify(frames(rid, r["media_kind"]), in_text, ctx)
                 a["normal"] = r["violence"] == 0
-                # the check is done in the same call, silently: stored for the publication step (valid for this exact description)
+                # the check is done in the same call, silently: stored for the publication step (valid for this exact description + metadata)
                 if r["status"] in ("processing", "review", "moderation"):
                     with db() as c:
-                        c.execute("UPDATE reports SET ai_json=?, ai_verdict=?, ai_text=? WHERE id=?", (json.dumps(a), ai.verdict(a), sha(desc), rid))
+                        c.execute("UPDATE reports SET ai_json=?, ai_verdict=?, ai_text=? WHERE id=?",
+                                  (json.dumps(a), ai.verdict(a), report_fingerprint(r, text_override=desc), rid))
             except Exception as e:
                 print(f"[ai describe] {rid}: {type(e).__name__} {str(e)[:80]}", flush=True)
                 # the image AI is down (provider side): rewrite what the person wrote, with the date and place they declared;
                 # without any text, give the start of a sentence they can finish. The client says the AI did not see the video.
-                txt = str(d.get("text") or r["text"] or "").strip()
+                txt = in_text.strip()
                 out = ""
                 if len(txt) >= 10:
                     try:
@@ -2558,8 +2925,8 @@ class H(BaseHTTPRequestHandler):
             if PII.search(body):
                 return self.send(400, {"error": "Retirez numéros de téléphone, emails et liens."})
             with db() as c:
-                r = c.execute("SELECT status,hidden FROM reports WHERE id=?", (rid,)).fetchone()
-                if not r or r["status"] != "published" or r["hidden"]:
+                r = c.execute("SELECT status,hidden,published FROM reports WHERE id=?", (rid,)).fetchone()
+                if not is_public_visible(r):
                     return self.send(404, {"error": "not found"})
                 if c.execute("SELECT 1 FROM comments WHERE report_id=? AND user_id=? AND body=? AND created>?", (rid, me["id"], body, time.time() - 3600)).fetchone():
                     return self.send(200, {"ok": True})   # sent twice
@@ -2571,14 +2938,18 @@ class H(BaseHTTPRequestHandler):
         if m:
             cid, act = int(m.group(1)), m.group(2)
             with db() as c:
-                x = c.execute("SELECT m.user_id, r.user_id AS owner FROM comments m JOIN reports r ON r.id=m.report_id WHERE m.id=?", (cid,)).fetchone()
+                x = c.execute("SELECT m.user_id, r.user_id AS owner, r.status, r.hidden, r.published FROM comments m JOIN reports r ON r.id=m.report_id WHERE m.id=?", (cid,)).fetchone()
                 if not x:
                     return self.send(404, {"error": "not found"})
                 if act == "flag":
+                    if not is_public_visible(x):
+                        return self.send(404, {"error": "not found"})
                     if limited(f"u{me['id']}", "cflag", 30, 3600):
                         return self.send(429, {"error": "Trop de signalements."})
                     c.execute("INSERT OR IGNORE INTO comment_flags VALUES(?,?)", (cid, me["id"]))
-                    if c.execute("SELECT COUNT(*) FROM comment_flags WHERE comment_id=?", (cid,)).fetchone()[0] >= FLAG_HIDE_AT:
+                    aged = c.execute("SELECT COUNT(*) FROM comment_flags cf JOIN users u ON u.id=cf.user_id WHERE cf.comment_id=? AND u.created<=?",
+                                     (cid, time.time() - FLAG_MIN_AGE)).fetchone()[0]
+                    if aged >= FLAG_HIDE_AT:
                         c.execute("UPDATE comments SET hidden=1 WHERE id=?", (cid,))
                     return self.send(200, {"ok": True})
                 if act == "restore":
@@ -2628,7 +2999,9 @@ class H(BaseHTTPRequestHandler):
                 if not r:
                     return self.send(404, {"error": "not found"})
                 if act == "flag":
-                    if r["status"] != "published" or r["hidden"]:
+                    if limited(f"u{me['id']}", "rflag", 20, 3600) or limited(ip, "rflag", 30, 3600):
+                        return self.send(429, {"error": "Trop de signalements."})
+                    if not is_public_visible(r):
                         return self.send(404, {"error": "not found"})
                     try:
                         reason = d.get("reason") if d.get("reason") in FLAG_REASONS else "autre"
@@ -2636,7 +3009,10 @@ class H(BaseHTTPRequestHandler):
                     except sqlite3.IntegrityError:
                         return self.send(200, {"ok": True})
                     c.execute("UPDATE reports SET flags=flags+1 WHERE id=?", (rid,))
-                    c.execute("UPDATE reports SET hidden=1 WHERE id=? AND flags>=?", (rid, FLAG_HIDE_AT))
+                    aged = c.execute("SELECT COUNT(*) FROM flags f JOIN users u ON u.id=f.user_id WHERE f.report_id=? AND u.created<=?",
+                                     (rid, time.time() - FLAG_MIN_AGE)).fetchone()[0]
+                    if aged >= FLAG_HIDE_AT:
+                        c.execute("UPDATE reports SET hidden=1 WHERE id=?", (rid,))
                     return self.send(200, {"ok": True})
                 if r["user_id"] != me["id"]:
                     return self.send(403, {"error": "forbidden"})
@@ -2652,13 +3028,13 @@ class H(BaseHTTPRequestHandler):
                     if r["violence"] is None:   # a live skips the info form: the type must still be chosen
                         return self.send(400, {"error": "Indiquez d'abord le type de vidéo : normale ou avec violences."})
             if act == "publish":
-                if r["ai_verdict"] in (None, "indisponible") or r["ai_text"] != sha(r["text"] or ""):
-                    review_report(rid)   # text changed since the last check (or the AI was down): check again
+                if r["ai_verdict"] in (None, "indisponible") or r["ai_text"] != report_fingerprint(r):
+                    review_report(rid)   # text or metadata changed since the last check (or the AI was down): check again
                 with db() as c:
                     r = c.execute("SELECT * FROM reports WHERE id=?", (rid,)).fetchone()
                     if r["status"] != "review":
                         return self.send(400, {"error": "Pas encore prêt."})
-                    if r["ai_verdict"] == "ok":
+                    if r["ai_verdict"] == "ok" and AUTO_PUBLISH:
                         do_publish(c, r)
                         return self.send(200, {"ok": True, "status": "published"})
                     try:
@@ -2696,6 +3072,10 @@ class H(BaseHTTPRequestHandler):
         """Two modes. Chunked/resumable: POST ?offset=N with X-Total-Size header, appended to <rid>.part.
         Legacy: the whole file in one body."""
         self.close_connection = True  # body is not consumed on early errors
+        try:
+            self.request.settimeout(120)
+        except Exception:
+            pass
         me = self.user()
         if not me:
             return self.send(401, {"error": "Connexion requise."})
@@ -2744,6 +3124,8 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, {"offset": size, "done": False})
         if n <= 0 or n > MAX_UPLOAD:
             return self.send(413, {"error": f"Fichier trop volumineux (max {MAX_UPLOAD // 2 ** 20} Mo)."})
+        if unpublished_bytes(me["id"]) + n > STORAGE_LIMIT:
+            return self.send(413, {"error": "Stockage plein : 2 Go de vidéos non publiées. Publiez ou supprimez des vidéos dans « Mes vidéos »."})
         dst = UP / f"{rid}.orig"
         left = n
         with open(dst, "wb") as f:
@@ -2766,6 +3148,10 @@ class H(BaseHTTPRequestHandler):
     def live_chunk(self, rid, q):
         """One MediaRecorder slice. Stored as <seq>.bin (idempotent: a resend after a lost reply is harmless)."""
         self.close_connection = True
+        try:
+            self.request.settimeout(120)
+        except Exception:
+            pass
         me = self.user()
         if not me:
             return self.send(401, {"error": "Connexion requise."})
@@ -2783,6 +3169,8 @@ class H(BaseHTTPRequestHandler):
         d.mkdir(exist_ok=True)
         if sum(f.stat().st_size for f in d.glob("*.bin")) + n > LIVE_MAX:
             return self.send(413, {"error": "Live trop long."})
+        if unpublished_bytes(me["id"]) + n > STORAGE_LIMIT:
+            return self.send(413, {"error": "Stockage plein : 2 Go de vidéos non publiées. Publiez ou supprimez des vidéos."})
         data = self.rfile.read(n)
         if len(data) != n:
             return self.send(400, {"error": "Envoi interrompu."})
@@ -2799,6 +3187,10 @@ class H(BaseHTTPRequestHandler):
     # ---------- AI ----------
     def ai(self, p, d):
         import ai
+        try:
+            self.request.settimeout(120)
+        except Exception:
+            pass
         me = self.user()
         who = f"u{me['id']}" if me else self.ip()
         if limited(who, "ai", 40 if me else 15, 3600):
@@ -2833,6 +3225,7 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Connection", "close")
         self.end_headers()
         self.close_connection = True
@@ -2851,6 +3244,8 @@ class H(BaseHTTPRequestHandler):
 
     # ---------- search ----------
     def search(self, q, me):
+        if limited(self.ip(), "search", 120, 600):
+            return self.send(429, {"error": "Trop de recherches, réessayez dans un moment."})
         g = lambda k: (q.get(k) or [""])[0].strip()
         where, args = ["status='published'", "hidden=0", "published<=?"], [time.time() - DELAY_HOURS * 3600]
         try:
@@ -2865,17 +3260,25 @@ class H(BaseHTTPRequestHandler):
                 where.append("(','||tags||',') LIKE ?")
                 args.append(f"%,{t},%")
             if g("from"):
+                fr = float(g("from"))
+                if not math.isfinite(fr):
+                    raise ValueError("from")
                 where.append("event_ts>=?")
-                args.append(float(g("from")))
+                args.append(fr)
             if g("to"):
+                to = float(g("to"))
+                if not math.isfinite(to):
+                    raise ValueError("to")
                 where.append("event_ts<=?")
-                args.append(float(g("to")))
+                args.append(to)
             near = None
             if g("near"):
                 la, lo, rk = [float(x) for x in g("near").split(",")]
-                rk = min(max(rk, 0.1), 300)
-                dl = rk / 111
-                dn = dl / max(0.2, math.cos(math.radians(la)))
+                if not (math.isfinite(la) and math.isfinite(lo) and math.isfinite(rk) and -90 <= la <= 90 and -180 <= lo <= 180):
+                    raise ValueError("near")
+                rk = min(max(rk, 0.5), 300)
+                dl = rk / 111 + 0.002
+                dn = (rk / 111) / max(0.2, math.cos(math.radians(la))) + 0.002
                 where.append("lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?")
                 args += [la - dl, la + dl, lo - dn, lo + dn]
                 near = (la, lo, rk)
@@ -2884,7 +3287,9 @@ class H(BaseHTTPRequestHandler):
         with db() as c:
             rows = c.execute(f"SELECT * FROM reports WHERE {' AND '.join(where)} ORDER BY event_ts DESC LIMIT 500", args).fetchall()
             if near:
-                rows = [r for r in rows if haversine(near[0], near[1], r["lat"], r["lon"]) <= near[2] * 1000]
+                # Filter on rounded coordinates only so ?near= cannot act as a sub-100m GPS triangulation oracle
+                rows = [r for r in rows if r["lat"] is not None and r["lon"] is not None
+                        and haversine(near[0], near[1], round(r["lat"], 3), round(r["lon"], 3)) <= near[2] * 1000]
             return self.send(200, {"reports": [pub(c, r, me) for r in rows]})
 
     # ---------- threads ----------
@@ -2908,10 +3313,39 @@ class H(BaseHTTPRequestHandler):
             notify(c, recipient, "witness" if notif_text.startswith("Un témoin") else "message", notif_text, report_id=rid, thread_id=tid)
 
 
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, server_address, RequestHandlerClass, max_conns=MAX_CONNS):
+        self._sem = threading.Semaphore(max_conns)
+        super().__init__(server_address, RequestHandlerClass)
+
+    def process_request(self, request, client_address):
+        if not self._sem.acquire(timeout=2):
+            try:
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._sem.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._sem.release()
+
+
 if __name__ == "__main__":
     init()
     for e in (ENGINES or [None]):
         threading.Thread(target=worker, args=(e,), daemon=True).start()
     threading.Thread(target=live_sweeper, daemon=True).start()
-    print(f"Témoin on http://127.0.0.1:{PORT}  (data: {DATA}, engines: {', '.join(h or 'local' for h, _ in ENGINES) or 'local'}, admin {'on' if ADMIN_TOKEN else 'off'})", flush=True)
-    ThreadingHTTPServer((os.environ.get("WB_BIND", "127.0.0.1"), PORT), H).serve_forever()
+    print(f"Témoin on http://127.0.0.1:{PORT}  (data: {DATA}, engines: {', '.join(h or 'local' for h, _ in ENGINES) or 'local'}, admin {'on' if ADMIN_TOKEN else 'off'}, auto_publish {'on' if AUTO_PUBLISH else 'off'})", flush=True)
+    BoundedThreadingHTTPServer((os.environ.get("WB_BIND", "127.0.0.1"), PORT), H).serve_forever()
