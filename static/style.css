@@ -1666,3 +1666,17 @@ label.hb{cursor:pointer}
 .rfshare>.ic{color:#ffd400;flex:none}.rfshare b{display:block;font-family:var(--hd);font-size:18px;text-transform:uppercase}.rfshare small{display:block;color:var(--mut);font-size:13px}
 .founder{display:inline-flex;align-items:center;gap:5px;margin:3px 0 2px;padding:2px 8px;border:1px solid #ffd400;color:#ffd400;font-family:var(--hd);font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.03em}
 .founder .ic{width:13px;height:13px}
+
+/* invite ranks + personal link */
+.growban{flex-wrap:wrap}.ginv{display:flex;align-items:stretch;gap:6px;flex:1 0 100%}.growban .ginv .hb.inv{flex:1;justify-content:center}.growban .gt{flex:1;min-width:0}
+.ginfo{flex:none;width:34px;border:2px solid #ffd400;background:transparent;color:#ffd400;font:700 18px/1 Georgia,serif;font-style:italic;cursor:pointer;padding:0}
+.rkme{display:flex;align-items:center;gap:12px;margin-top:6px}.rkme span:last-child{color:var(--mut);font-size:14px}.rkme b{color:var(--fg,#fff)}
+.rkname{flex:none;padding:6px 10px;background:#ffd400;color:#000;font-family:var(--hd);font-weight:700;font-size:18px;text-transform:uppercase}
+.rkperk{display:flex;gap:10px;margin:14px 0 0;padding:12px;border:1px solid #ffd400;font-size:14px;line-height:1.4}.rkperk>.ic{flex:none;color:#ffd400}
+.rklist{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:4px}
+.rklist li{display:flex;justify-content:space-between;padding:8px 10px;border:1px solid var(--line,#333);color:var(--mut);font-size:14px}
+.rklist li b{font-family:var(--hd);text-transform:uppercase;font-size:16px}.rklist li.done{color:inherit}.rklist li.on{border-color:#ffd400;color:#ffd400}
+.rklink{display:flex;gap:8px;align-items:center}.rklink code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;padding:10px;background:var(--card,#111);border:1px solid var(--line,#333);font-size:14px}
+.rkline{display:flex;align-items:center;gap:8px;width:100%;margin:10px 0 0;padding:10px 12px;background:transparent;border:1px solid #ffd400;color:#ffd400;font:inherit;font-size:14px;text-align:left;cursor:pointer}.rkline span{flex:1}
+.faster{display:flex;align-items:center;gap:12px;width:100%;margin:12px 0 4px;padding:12px;background:transparent;border:2px solid #ffd400;color:inherit;text-align:left;font:inherit;cursor:pointer}
+.faster>.ic:first-child{flex:none;color:#ffd400}.faster span{flex:1}.faster b{display:block;font-family:var(--hd);font-size:18px;text-transform:uppercase;color:#ffd400}.faster small{display:block;color:var(--mut);font-size:13px;line-height:1.35}
