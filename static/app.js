@@ -824,13 +824,16 @@ async function home() {
   let mine = [];
   if (me) try { mine = (await api("api/mine")).reports.slice(0, 3); } catch {}
   setView(`${rdvCard()}<div class="hrec">
-      <div class="recrow">
-        <div class="sidecol">
-          <a class="homesos mini" href="#/urgence" aria-label="Urgence">${ic("sos")}<span>SOS</span></a>
-          <button class="homesig mini" id="hsig" aria-label="Signaler sur la carte">${ic("pin")}<span>Signaler</span></button>
+      <div class="hbtns">
+        <div class="hrow">
+          <a class="hb cam" href="${live ? "#/live" : "#/new"}" aria-label="Filmer"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6.5" width="13" height="11"/><path d="M15.5 11 21.5 7.5v9L15.5 13z"/><circle cx="9" cy="12" r="2.2" fill="currentColor" stroke="none"/></svg><span>Filmer</span></a>
+          <a class="hb" href="#/new" aria-label="Ajouter une vidéo déjà filmée"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 15v5h16v-5"/></svg><span>Ajouter</span></a>
         </div>
-        <a class="recbig" href="${live ? "#/live" : "#/new"}" aria-label="Filmer"><i></i></a>
-        <a class="homesig homeup mini" href="#/new" aria-label="Ajouter une vidéo déjà filmée"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 15v5h16v-5"/></svg><span>Ajouter</span></a>
+        <div class="hsep" role="separator"></div>
+        <div class="hrow sm">
+          <button class="hb" id="hsig" aria-label="Signaler sur la carte">${ic("pin")}<span>Signaler</span></button>
+          <a class="hb sos" href="#/urgence" aria-label="Urgence">${ic("sos")}<span>SOS</span></a>
+        </div>
       </div>
       <b>Filmer</b>
       <p>${!live ? "Le direct a besoin de l'appli Témoin. Ici, ajoutez une vidéo déjà filmée."
