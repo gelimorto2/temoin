@@ -3,7 +3,7 @@
 Privacy: nothing a person writes is stored or logged; the bot only answers with a button that opens the app.
 Token: .tg-bot-token (one line). App address: WB_PUBLIC_URL (default https://temoin.eu).
 """
-import json, os, sqlite3, sys, time, urllib.request, urllib.error
+import json, os, sqlite3, sys, time, urllib.request, urllib.error, urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).parent
@@ -11,6 +11,22 @@ APP_URL = os.environ.get("WB_PUBLIC_URL", "https://temoin.eu").rstrip("/") + "/"
 API = "https://api.telegram.org/bot{}/{}"
 TEXT = "Témoin : filmez, la vidéo part sur un serveur sécurisé et les visages sont floutés."
 BUTTON = "Ouvrir Témoin"
+
+
+def wa(go):
+    return {"web_app": {"url": APP_URL + "?go=" + go}}
+
+
+def keyboard():
+    """The same buttons as the app's home screen, most important first."""
+    share = "https://t.me/share/url?" + urllib.parse.urlencode({"url": APP_URL.rstrip("/"), "text": SHARE}, quote_via=urllib.parse.quote)
+    return {"inline_keyboard": [
+        [dict(text="📹 Filmer", **wa("filmer"))],
+        [dict(text="🆘 SOS", **wa("sos")), dict(text="📍 Signaler", **wa("signaler"))],
+        [dict(text="⬆️ Ajouter", **wa("ajouter")), {"text": "📣 Prévenir mes amis", "url": share}],
+        [dict(text="🔔 Alertes", **wa("alertes")), dict(text="⚖️ Police ?", **wa("droits"))],
+    ]}
+
 SHARE = "Tu vas en manif ? Filme, et garde tes vidéos en sécurité. Prends connaissance de tes droits.\n\nTémoin, c'est simple :\n📹 Tu filmes depuis l'appli. La vidéo part au fur et à mesure, donc elle n'est pas perdue si ton téléphone est cassé ou confisqué.\n🔒 Tes vidéos restent privées. C'est toi qui décides si tu les publies.\n🙈 Si tu publies, les visages sont floutés.\n⚖️ Une checklist des bons réflexes et de tes droits, à lire en 5 minutes.\n\nCe qu'on ne fait pas : on ne garde pas ton adresse email, on ne vend rien, on ne publie rien sans toi.\n\n💻 Code ouvert, vérifie-le : github.com/gelimorto2/temoin\n\n👉 https://temoin.eu, ou sur Telegram : @temoinsbot\n📅 Rejoins-nous le 19 décembre.\n\nFaites tourner a 🥎"
 
 
@@ -88,8 +104,7 @@ def handle(update):
     if (msg.get("text") or "").split("@")[0].strip() == "/partager":
         return call("sendMessage", chat_id=msg["chat"]["id"], text=SHARE,
                     reply_markup={"inline_keyboard": [[{"text": BUTTON, "web_app": {"url": APP_URL}}]]})
-    call("sendMessage", chat_id=msg["chat"]["id"], text=TEXT,
-         reply_markup={"inline_keyboard": [[{"text": BUTTON, "web_app": {"url": APP_URL}}]]})
+    call("sendMessage", chat_id=msg["chat"]["id"], text=TEXT, reply_markup=keyboard())
 
 
 def main():

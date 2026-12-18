@@ -698,7 +698,7 @@ const vidRow = r => {
   const st = STATUS[r.status] || [r.status, ""], thumb = ["review", "published", "moderation", "rejected"].includes(r.status);
   return `<a class="vrow" href="#/report/${r.id}">${thumb ? `<img src="${r.blurred === false && r.pthumb ? "pthumb/" : "thumb/"}${r.id}" alt="" loading="lazy">` : r.pthumb && ["processing", "failed"].includes(r.status) ? `<img src="pthumb/${r.id}" alt="" loading="lazy">` : `<span class="ph">${ic(r.status === "failed" ? "alert" : "video", "sm")}</span>`}
     <div><b>${r.lat == null ? "Lieu à compléter" : esc(whereTxt(r))}</b><span>${esc(shortDate(r.event_ts))}${r.duration ? " · " + mmss(r.duration) : ""}</span></div>
-    <em class="${r.status === "published" ? "pub" : r.status === "live" ? "up" : ["failed", "awaiting_media"].includes(r.status) ? "bad" : ""}">${st[0]}</em>${thumb ? `<button class="vdl" data-dl="${r.id}" data-v="media" aria-label="Télécharger">${ic("download")}</button>` : ""}</a>`;
+    ${["review", "processing"].includes(r.status) ? `<em class="up cl" title="${esc(st[0])}" aria-label="${esc(st[0])} : à l'abri sur le serveur"><svg class="ic cloudcam" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 19a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5 4.75 4.75 0 0 1 17.5 19z"/><rect x="8.3" y="11.7" width="5" height="4"/><path d="M13.3 13.1 16 11.9v3.2l-2.7-1.2z"/></svg></em>` : `<em class="${r.status === "published" ? "pub" : r.status === "live" ? "up" : ["failed", "awaiting_media"].includes(r.status) ? "bad" : ""}">${st[0]}</em>`}${thumb ? `<button class="vdl" data-dl="${r.id}" data-v="media" aria-label="Télécharger">${ic("download")}</button>` : ""}</a>`;
 };
 function readiness() {
   const proche = P.get("proche", null);
@@ -815,56 +815,67 @@ function rdvText() {
   const m = Math.max(1, Math.round((RDV - now) / 60000)), h = Math.floor(m / 60);
   return `Dans ${h ? h + " h " : ""}${m % 60} min. Préparez-vous : batterie chargée, une zone suivie, les alertes activées.`;
 }
-const rdvCard = () => new Date() < RDV_END ? `<div class="rdv19"><div><b>Rendez-vous le 19 décembre</b><span id="rdvt">${rdvText()}</span></div>
-  <div class="rdvb"><button class="btn primary" id="rdvsh">${ic("share", "sm")}Prévenir mes amis</button><a class="btn" href="#/zones">${ic("bell", "sm")}Alertes</a></div></div>` : "";
+const rdvCard = () => new Date() < RDV_END ? `<div class="rdv19 slim"><b>Rendez-vous le 19 décembre</b><span id="rdvt">${rdvText()}</span></div>` : "";
 async function home() {
   if (!P.get("onb2", false)) return location.hash = "#/bienvenue";
   setTop(`<h1>Filmer</h1><a class="iconbtn ghtop" href="https://github.com/gelimorto2/temoin" target="_blank" rel="noopener" aria-label="Code ouvert sur GitHub" title="Code ouvert : vérifie-le sur GitHub"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 0-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2 0-.4-.5-1.6.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/></svg></a>`);
   const live = canLive(), pr = P.get("proche", null);
   let mine = [];
   if (me) try { mine = (await api("api/mine")).reports.slice(0, 3); } catch {}
-  setView(`${rdvCard()}<div class="hrec">
+  setView(`<div class="pane" id="paneA">${rdvCard()}<div class="hrec">
       <div class="hbtns">
         <div class="hrow">
-          <a class="hb cam" href="${live ? "#/live" : "#/new"}" aria-label="Filmer"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6.5" width="13" height="11"/><path d="M15.5 11 21.5 7.5v9L15.5 13z"/><circle cx="9" cy="12" r="2.2" fill="currentColor" stroke="none"/></svg><span>Filmer</span></a>
-          <a class="hb" href="#/new" aria-label="Ajouter une vidéo déjà filmée"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 15v5h16v-5"/></svg><span>Ajouter</span></a>
+          <a class="hb cam big" href="${live ? "#/live" : "#/new"}" aria-label="Filmer"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6.5" width="13" height="11"/><path d="M15.5 11 21.5 7.5v9L15.5 13z"/><circle cx="9" cy="12" r="2.2" fill="currentColor" stroke="none"/></svg><span>Filmer</span></a>
         </div>
         <div class="hsep" role="separator"></div>
         <div class="hrow sm">
-          <button class="hb" id="hsig" aria-label="Signaler sur la carte">${ic("pin")}<span>Signaler</span></button>
           <a class="hb sos" href="#/urgence" aria-label="Urgence">${ic("sos")}<span>SOS</span></a>
+          <button class="hb" id="hsig" aria-label="Signaler sur la carte">${ic("pin")}<span>Signaler</span></button>
+        </div>
+        <div class="hrow sm hshare">
+          <a class="hb" href="#/new" aria-label="Ajouter une vidéo déjà filmée"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 15v5h16v-5"/></svg><span>Ajouter</span></a>
+          <button class="hb share" id="rdvsh" aria-label="Prévenir mes amis">${ic("share")}<span>Prévenir mes amis</span></button>
+        </div>
+        <div class="hrow sm hshare">
+          <a class="hb" href="#/zones" aria-label="Alertes">${ic("bell")}<span>Alertes</span></a>
+          <a class="hb" href="#/outils" aria-label="Police : vos droits et numéros utiles">${ic("scale")}<span>Police ?</span></a>
         </div>
       </div>
-      <b>Filmer</b>
-      <p>${!live ? "Le direct a besoin de l'appli Témoin. Ici, ajoutez une vidéo déjà filmée."
-        : me ? "La vidéo part sur votre compte pendant que vous filmez."
-        : "Filmez maintenant, partez après."}</p>
+      ${!live || !me ? `<p>${!live ? "Le direct a besoin de l'appli Témoin. Ici, ajoutez une vidéo déjà filmée."
+        : "Filmez maintenant, partez après."}</p>` : ""}
       ${live && !me ? `<a class="warnbox" href="#/login"><b>Non connecté·e</b><span>Sans compte, la vidéo reste sur ce téléphone et n'est pas sauvegardée.</span><u>Se connecter</u></a>` : ""}
       ${me ? `<button class="lnk sm" id="setp">${pr ? "Proche prévenu en un geste : " + esc(pr.name) : "Choisir un proche à prévenir"}</button>` : ""}
     </div>
     <div class="list">
-      <a class="li" href="#/outils">${ic("scale")}<div><b>Que faire face à la police</b><small>Vos droits, numéros utiles</small></div>${ic("chev", "chev")}</a>
-      <div class="li growli">${ic("heart")}<div><b>Aidez-nous à grandir</b><small>Plus de témoins, plus d'angles : partagez maintenant.</small></div><button class="btn primary" id="grow" style="width:auto;flex:none;padding:0 14px;min-height:40px">${ic("share", "sm")}Partager</button></div>
       ${!(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) && AUTH.bot ? `<a class="li" href="https://t.me/${esc(AUTH.bot)}" target="_blank" rel="noopener">${ic("chat")}<div><b>Bot Telegram disponible</b><small>@${esc(AUTH.bot)} : ouvrez Témoin directement dans Telegram</small></div>${ic("chev", "chev")}</a>` : ""}
     </div>
-    ${mine.length ? `<div class="subh" id="myvids">Mes vidéos<a href="#/dossiers">Tout voir</a></div><div class="vlist">${mine.map(vidRow).join("")}</div>` : ""}
-    <div style="height:24px"></div>
-    ${mine.length ? `<div class="vdwrap"><button class="vdown" id="vdown" aria-label="Voir vos vidéos"><span>Vos vidéos</span>${ic("chev", "vdc")}</button></div>` : ""}`);
+    ${mine.length ? `<button class="vsw" id="vgo" type="button">Vos vidéos ${ic("chev", "vdc")}</button>` : ""}</div>
+    ${mine.length ? `<div class="pane" id="paneB" hidden><button class="vsw up" id="vback" type="button">${ic("chev", "vdc")} Filmer</button><div class="subh" id="myvids">Mes vidéos<a href="#/dossiers">Tout voir</a></div><div class="vlist">${mine.map(vidRow).join("")}</div></div>` : ""}`);
   if (mine.length) {
-    const vd = $("#vdown"), upd = () => { const b = $("#vdown"); if (b) b.classList.toggle("gone", view.scrollTop > 40); };
-    vd.onclick = () => $("#myvids").scrollIntoView({behavior: "smooth", block: "start"});
-    view.onscroll = upd; cleanup.push(() => { view.onscroll = null; });
-    setTimeout(upd, 50);
+    const A = $("#paneA"), B = $("#paneB");
+    const show = b => { A.hidden = b; B.hidden = !b; view.scrollTop = 0; };
+    $("#vgo").onclick = () => show(true); $("#vback").onclick = () => show(false);
+    let y0 = null, x0 = 0;
+    const ts = e => { if (e.touches.length === 1) { y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; } else y0 = null; };
+    const te = e => {
+      if (y0 === null) return;
+      const t = e.changedTouches[0], dy = t.clientY - y0, dx = t.clientX - x0; y0 = null;
+      if (Math.abs(dy) < 70 || Math.abs(dy) < Math.abs(dx) * 1.5) return;
+      if (dy < 0 && !A.hidden && view.scrollTop + view.clientHeight >= view.scrollHeight - 4) show(true);
+      else if (dy > 0 && !B.hidden && view.scrollTop <= 0) show(false);
+    };
+    view.addEventListener("touchstart", ts, {passive: true}); view.addEventListener("touchend", te, {passive: true});
+    cleanup.push(() => { view.removeEventListener("touchstart", ts); view.removeEventListener("touchend", te); });
   }
   $("#hsig").onclick = () => openSignal(() => { location.hash = "#/map"; });
-  const rs = $("#rdvsh"); if (rs) {
-    rs.onclick = () => shareTemoin();
+  if (window.__go === "signaler") { window.__go = ""; setTimeout(() => $("#hsig") && $("#hsig").click(), 400); }
+  const rs = $("#rdvsh"); if (rs) rs.onclick = () => shareTemoin();
+  if ($("#rdvt")) {
     const rt = setInterval(() => { const e = $("#rdvt"); if (!e) return clearInterval(rt); e.textContent = rdvText(); }, 30000);
     cleanup.push(() => clearInterval(rt));
   }
   if (mine.length) inviteOnce("inv_vid", "Votre vidéo est à l'abri", "Plus il y a de témoins, plus les images sont solides. Invitez quelques proches à installer Témoin.");
   const sp = $("#setp"); if (sp) sp.onclick = () => procheSheet(home);
-  $("#grow").onclick = () => shareTemoin();
 
 }
 function welcome(step = 0) {
@@ -933,8 +944,8 @@ function openSignal(done) {
   if (hasGeo()) getPos(p => { userPos = [p.coords.latitude, p.coords.longitude]; }, () => {}, {timeout: 8000, maximumAge: 30000, enableHighAccuracy: true});
   buzz(true);
   let kind = "";
-  sheet(`<h3 class="sos-h">${ic("pin")} Signaler sur la carte</h3>
-    <p class="help" style="margin-bottom:8px">Un point visible par tous les témoins pendant ${SIGNAL_MIN} min, puis il disparaît.</p>
+  sheet(`<h3 class="sos-h">${ic("pin")} Que se passe-t-il ?</h3>
+    <p class="help" style="margin-bottom:12px">Touchez ce que vous voyez. Un point anonyme apparaît sur la carte pour les autres témoins pendant ${SIGNAL_MIN} min, puis il disparaît.</p>
     <div class="chips sigk">${Object.entries(SIGNALS).map(([k, l]) => `<button class="chip" data-k="${k}">${sgIc(k, "sm")}${l}</button>`).join("")}</div>
     ${pr ? `<label class="sigsms"><input type="checkbox" id="sigsms"> Prévenir aussi ${esc(pr.name)} par SMS</label>` : ""}
     <button class="btn primary block" id="sigok" disabled>Choisissez ce que vous signalez</button>
@@ -2421,6 +2432,7 @@ function deleteAccountSheet() {
 }
 // newest first; add a line here with each release
 const HISTORY = [
+  ["0.23", "18 décembre 2026", ["Accueil réorganisé : Filmer et Ajouter en haut, puis Signaler et SOS, puis Prévenir mes amis et Alertes", "Bannière « Rendez-vous le 19 décembre » plus discrète", "Connexion avec un email ou un simple pseudo", "Alertes Telegram près de vos zones, avec un « Mode manifestation »", "Balayez à gauche ou à droite pour changer d'onglet", "Le code est public sur GitHub : vous pouvez vérifier ce que fait Témoin", "Partage sur Telegram, WhatsApp et autres applis, avec un nouveau message", "Légal : numéro de la Legal team ajouté, signalements gardés 1 h"]],
   ["0.22", "16 décembre 2026", ["L'écran de ban s'affiche aussi quand le ban tombe pendant que l'appli est ouverte", "Textes d'aide retirés des écrans de publication : interface plus épurée", "Application signée avec une clé de publication"]],
   ["0.21", "16 décembre 2026", ["Une vidéo choisie dans la galerie part tout de suite sur le serveur : les infos se remplissent ensuite", "Limite de 5 Go de vidéos non publiées par compte", "Conditions d'utilisation à accepter au premier lancement", "Écran de ban avec la durée et « Se déconnecter »", "Protection anti-robots à la connexion et à l'inscription", "Chargement sur les boutons « Me localiser »", "Cases de progression : jaune en attente, croix rouge si refusée", "« Aide-nous à grandir » : un bouton pour inviter vos amis"]],
   ["0.20", "16 décembre 2026", ["Pendant le floutage, la page de la vidéo garde sa carte « Publier » avec la progression dans le bouton", "« Mes vidéos » garde la vignette pendant le traitement", "Icônes dans « Qui est impliqué ? » et dans « Signaler »", "« Signaler » remplace « Urgence » : choisissez quoi signaler, un point reste 20 min sur la carte", "Le SMS à un proche devient une option du signalement"]],
@@ -2459,6 +2471,7 @@ function termsView() {
   setView(`<div class="termsgate"><h2>Conditions d'utilisation</h2><p class="help">Version du ${TERMS_V.split("-").reverse().join("/")}.</p><div class="termsbox open">${TERMS_HTML}</div></div>`);
 }
 function aboutView() {
+  P.set("seen_ver", HISTORY[0][0]);
   topBar({title: "À propos", back: true});
   setView(`<div class="pad"><h2 style="margin:0 0 6px">Témoin</h2>
       <p class="help">Filmer des violences et les partager avec les visages floutés.</p>
@@ -2568,7 +2581,7 @@ async function accountView() {
   if (!me) {
     setView(`<div class="hero"><h2>Mettez vos vidéos à l'abri</h2><p>Avec un compte, ce que vous filmez part sur le serveur pendant que vous filmez.</p>
       <a class="btn primary block" href="#/login" style="margin-top:18px">Se connecter avec Telegram</a></div>
-      <div class="list" style="margin-top:18px">${procheRow}<div class="li">${ic(theme() === "light" ? "sun" : "moon")}<div><b>Thème</b><small>${theme() === "light" ? "Clair" : "Sombre"}</small></div>${themeSeg()}</div><a class="li" href="#/guide?then=%23/account">${ic("spark")}<div><b>Comment marche Témoin</b></div>${ic("chev", "chev")}</a><a class="li" href="#/apropos">${ic("doc")}<div><b>À propos de Témoin</b><small>Versions et historique des changements</small></div>${ic("chev", "chev")}</a><a class="li" href="#/conditions">${ic("scale")}<div><b>Conditions d'utilisation</b></div>${ic("chev", "chev")}</a></div>`);
+      <div class="list" style="margin-top:18px">${procheRow}<div class="li">${ic(theme() === "light" ? "sun" : "moon")}<div><b>Thème</b><small>${theme() === "light" ? "Clair" : "Sombre"}</small></div>${themeSeg()}</div><a class="li" href="#/guide?then=%23/account">${ic("spark")}<div><b>Comment marche Témoin</b></div>${ic("chev", "chev")}</a><a class="li" href="#/apropos">${ic("spark")}<div><b>Quoi de neuf ?${P.get("seen_ver", "") !== HISTORY[0][0] ? ' <i class="newtag">Nouveau</i>' : ""}</b><small>Version ${HISTORY[0][0]} et historique des changements</small></div>${ic("chev", "chev")}</a><a class="li" href="#/conditions">${ic("scale")}<div><b>Conditions d'utilisation</b></div>${ic("chev", "chev")}</a></div>`);
   } else {
     let n = 0;
     try { n = (await api("api/mine")).reports.length; } catch {}
@@ -2593,7 +2606,7 @@ async function accountView() {
         <button class="li" id="a2hsrow">${ic("home")}<div><b>Ajouter à l'écran d'accueil</b><small>Ouvrir Témoin en un geste, depuis Telegram</small></div>${ic("chev", "chev")}</button>
         ${me.provider === "telegram" && !me.has_login ? `<button class="li" id="mailrow">${ic("lock")}<div><b>Connexion sur le site web</b><small>Email ou pseudo, pour vous connecter sur temoin.eu</small></div>${ic("chev", "chev")}</button>` : ""}
         <button class="li" id="violset">${ic("alert")}<div><b>Vidéos avec violences</b><small>${P.get("showviol", false) ? "Montrées directement" : "Avertissement avant de les montrer"}</small></div>${ic("chev", "chev")}</button>
-        <a class="li" href="#/apropos">${ic("doc")}<div><b>À propos de Témoin</b><small>Versions et historique des changements</small></div>${ic("chev", "chev")}</a><a class="li" href="#/conditions">${ic("scale")}<div><b>Conditions d'utilisation</b></div>${ic("chev", "chev")}</a>
+        <a class="li" href="#/apropos">${ic("spark")}<div><b>Quoi de neuf ?${P.get("seen_ver", "") !== HISTORY[0][0] ? ' <i class="newtag">Nouveau</i>' : ""}</b><small>Version ${HISTORY[0][0]} et historique des changements</small></div>${ic("chev", "chev")}</a><a class="li" href="#/conditions">${ic("scale")}<div><b>Conditions d'utilisation</b></div>${ic("chev", "chev")}</a>
         <button class="li" id="avrow">${ic("user")}<div><b>Profil public</b><small>${me.avatar_public ? `Visible sur vos vidéos publiées : ${esc(me.pseudo || "Témoin")}` : "Anonyme sur vos vidéos publiées"}</small></div>${ic("chev", "chev")}</button>
         <button class="li" id="out">${ic("logout")}<div><b>Se déconnecter</b></div></button>
         <button class="li" id="delacc" style="color:var(--bad)">${ic("trash")}<div><b>Supprimer mon compte</b></div></button>

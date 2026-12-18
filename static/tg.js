@@ -16,7 +16,10 @@
     } catch (e) {}
   }, 800);
   // Telegram passes its launch data in the address fragment; the app's router uses the fragment too
-  if (/^#tgWebApp/.test(location.hash)) { try { history.replaceState(null, "", location.pathname + location.search + "#/"); } catch (e) {} }
+  var GO = { filmer: "#/", ajouter: "#/new", signaler: "#/", sos: "#/urgence", alertes: "#/zones", droits: "#/outils", carte: "#/map" };
+  var goKey = ""; try { goKey = new URLSearchParams(location.search).get("go") || ""; } catch (e) {}
+  if (/^#tgWebApp/.test(location.hash)) { try { history.replaceState(null, "", location.pathname + "#" + (GO[goKey] || "#/").replace(/^#/, "")); } catch (e) {} }
+  if (goKey === "signaler") window.__go = "signaler";
   var json = { "Content-Type": "application/json" };
   window.TG_LOGIN = fetch("api/me", { cache: "no-store", credentials: "same-origin" })
     .then(function (r) { return r.json(); })
