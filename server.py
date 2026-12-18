@@ -603,7 +603,7 @@ def release(key):
 
 WB_DEV_NOBOT = os.environ.get("WB_DEV") == "1" and os.environ.get("WB_NOBOT_TEST") != "1"   # dev/test servers skip the bot check unless asked
 SIGNAL_TTL = 60 * 60
-SIGNAL_KINDS = ("police", "violence", "arrest", "fire", "accident", "other")
+SIGNAL_KINDS = ("police", "violence", "arrest", "fire", "accident", "other", "medical", "medic", "gas", "help")
 
 
 BOT_UA = re.compile(r"curl|wget|python|requests|httpx|aiohttp|scrapy|bot\b|spider|crawl|headless|phantom|selenium|java/|go-http|libwww|okhttp/[0-3]\.|axios|node-fetch", re.I)
@@ -649,7 +649,7 @@ def notify(c, user_id, kind, text, report_id=None, thread_id=None):
 
 
 CHUNK_MAX = 8 * 1024 * 1024
-SIGNAL_LABELS = {"police": "Police", "violence": "Violences", "arrest": "Interpellation", "fire": "Incendie", "accident": "Accident", "other": "Signalement"}
+SIGNAL_LABELS = {"police": "Police", "violence": "Violences", "arrest": "Interpellation", "fire": "Incendie", "accident": "Accident", "other": "Signalement", "medical": "Aide médicale demandée", "medic": "Street medic demandé", "gas": "Gaz lacrymogène", "help": "Besoin d'aide"}
 PUBLIC_URL = os.environ.get("WB_PUBLIC_URL", "https://temoin.eu").rstrip("/")
 
 
