@@ -4,6 +4,12 @@
 data-real/
 data*/
 *.db
+*.db-wal
+*.db-shm
 *.before-*
 *.bak-*
 __pycache__/
+*.pyc
+.pytest_cache/
+tools/nas_backup.log
+tools/nas_manifest.json
