@@ -1657,3 +1657,12 @@ label.hb{cursor:pointer}
 .myvl{margin:0}
 
 #top .hbell{margin-left:auto}#top .hbell+.hbell2{margin-left:0}#top .hbell2+.ghtop{margin-left:4px}#top .hbell+.hbell2,#top .hbell~.ghtop{margin-left:0}
+
+/* invite: QR + checklist share + founder */
+.qrbig{display:block;margin:0 auto;background:#fff;padding:14px;border:0;width:min(280px,74vw)}.qrbig img{display:block;width:100%;height:auto}
+.qrfs{position:fixed;inset:0;z-index:9999;background:#fff;color:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:16px}
+.qrfs img{width:min(92vw,80vh);height:auto}.qrfs b{font-family:var(--hd);font-size:34px;letter-spacing:.02em}.qrfs small{font-size:13px;color:#555}
+.rfshare{display:flex;align-items:center;gap:12px;width:100%;margin:22px 0 0;padding:14px;background:transparent;border:2px solid #ffd400;color:inherit;text-align:left;font:inherit;cursor:pointer}
+.rfshare>.ic{color:#ffd400;flex:none}.rfshare b{display:block;font-family:var(--hd);font-size:18px;text-transform:uppercase}.rfshare small{display:block;color:var(--mut);font-size:13px}
+.founder{display:inline-flex;align-items:center;gap:5px;margin:3px 0 2px;padding:2px 8px;border:1px solid #ffd400;color:#ffd400;font-family:var(--hd);font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.03em}
+.founder .ic{width:13px;height:13px}
