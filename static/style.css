@@ -528,7 +528,7 @@ details.acc a{color:var(--acc);text-decoration:underline}
 .lnk{color:var(--acc);font:inherit;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 
 /* v10d camera controls */
-.live video.lvpip{position:absolute;inset:auto;top:calc(64px + var(--sat));right:12px;width:30%;height:auto;aspect-ratio:3/4;object-fit:cover;border:2px solid #fff;border-radius:10px;z-index:2}
+.live video.lvpip{position:absolute;inset:auto;top:calc(112px + var(--sat));right:12px;width:20%;height:auto;aspect-ratio:3/4;object-fit:cover;border:2px solid #fff;border-radius:10px;z-index:2}
 .lvctl{display:flex;align-items:center;justify-content:center;gap:34px}
 .lvside{width:50px;height:50px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.45);color:#fff;border:1px solid rgba(255,255,255,.25)}
 .lvside.on{background:#fff;color:#000}
