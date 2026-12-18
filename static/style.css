@@ -1395,3 +1395,7 @@ html,body{overflow:hidden;overscroll-behavior:none;position:fixed;width:100%}
 .rl-wait{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}
 .rl-wait small,.feedwait small{color:var(--fg2);font-size:14px}
 .feedwait{display:flex;flex-direction:column;align-items:center;gap:10px;padding:26px 0 4px}
+
+.li svg.ghic{width:22px;height:22px;flex:none}
+
+#top .ghtop{margin-left:auto;color:var(--mut);opacity:.7}#top .ghtop svg{width:20px;height:20px}#top .ghtop:active{opacity:1}

@@ -758,7 +758,7 @@ const dossierCard = r => {
     <div class="meta"><div class="ttl">${r.lat == null ? "Lieu à compléter" : esc(whereTxt(r))}</div><div class="sub">${cap(full(r.event_ts))}</div>
       ${r.status === "published" ? statsHtml(r) : sub ? `<div class="sub dim">${sub}</div>` : ""}</div></a>`;
 };
-const SHARE_MSG = "Tu vas en manif ? Filme, et garde tes vidéos en sécurité. Prends connaissance de tes droits.\n\nTémoin, c'est simple :\n📹 Tu filmes depuis l'appli. La vidéo part au fur et à mesure, donc elle n'est pas perdue si ton téléphone est cassé ou confisqué.\n🔒 Tes vidéos restent privées. C'est toi qui décides si tu les publies.\n🙈 Si tu publies, les visages sont floutés.\n⚖️ Une checklist des bons réflexes et de tes droits, à lire en 5 minutes.\n\nCe qu'on ne fait pas : on ne garde pas ton adresse email, on ne vend rien, on ne publie rien sans toi.\n\n👉 https://temoin.eu, ou sur Telegram : @temoinsbot\n📅 Rejoins-nous le 19 décembre.\n\nFaites tourner a 🥎";
+const SHARE_MSG = "Tu vas en manif ? Filme, et garde tes vidéos en sécurité. Prends connaissance de tes droits.\n\nTémoin, c'est simple :\n📹 Tu filmes depuis l'appli. La vidéo part au fur et à mesure, donc elle n'est pas perdue si ton téléphone est cassé ou confisqué.\n🔒 Tes vidéos restent privées. C'est toi qui décides si tu les publies.\n🙈 Si tu publies, les visages sont floutés.\n⚖️ Une checklist des bons réflexes et de tes droits, à lire en 5 minutes.\n\nCe qu'on ne fait pas : on ne garde pas ton adresse email, on ne vend rien, on ne publie rien sans toi.\n\n💻 Code ouvert, vérifie-le : github.com/gelimorto2/temoin\n\n👉 https://temoin.eu, ou sur Telegram : @temoinsbot\n📅 Rejoins-nous le 19 décembre.\n\nFaites tourner a 🥎";
 async function copyMsg() {
   try { await copyText(SHARE_MSG); }
   catch {   // some in-app browsers refuse the clipboard API: old-style copy
@@ -819,7 +819,7 @@ const rdvCard = () => new Date() < RDV_END ? `<div class="rdv19"><div><b>Rendez-
   <div class="rdvb"><button class="btn primary" id="rdvsh">${ic("share", "sm")}Prévenir mes amis</button><a class="btn" href="#/zones">${ic("bell", "sm")}Alertes</a></div></div>` : "";
 async function home() {
   if (!P.get("onb2", false)) return location.hash = "#/bienvenue";
-  setTop(`<h1>Filmer</h1>`);
+  setTop(`<h1>Filmer</h1><a class="iconbtn ghtop" href="https://github.com/gelimorto2/temoin" target="_blank" rel="noopener" aria-label="Code ouvert sur GitHub" title="Code ouvert : vérifie-le sur GitHub"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 0-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2 0-.4-.5-1.6.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/></svg></a>`);
   const live = canLive(), pr = P.get("proche", null);
   let mine = [];
   if (me) try { mine = (await api("api/mine")).reports.slice(0, 3); } catch {}
@@ -2457,7 +2457,8 @@ function aboutView() {
   topBar({title: "À propos", back: true});
   setView(`<div class="pad"><h2 style="margin:0 0 6px">Témoin</h2>
       <p class="help">Filmer des violences et les partager avec les visages floutés.</p>
-      <p class="help">Version actuelle : <b>${HISTORY[0][0]}</b> · ${HISTORY[0][1]}</p></div>
+      <p class="help">Version actuelle : <b>${HISTORY[0][0]}</b> · ${HISTORY[0][1]}</p>
+      <p class="help">Le code de Témoin est public : <a href="https://github.com/gelimorto2/temoin" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">github.com/gelimorto2/temoin</a>. Tu peux vérifier qu'on ne garde ni ton nom, ni ton email, ni ton numéro.</p></div>
     <div class="sublabel">Historique des versions</div>
     <div class="pad">${HISTORY.map(([v, date, items], i) => `<details class="acc" ${i ? "" : "open"}><summary>${ic("clock")}Version ${v} · ${date}${ic("chev", "chev")}</summary><ul class="check-list">${items.map(x => `<li>${x}</li>`).join("")}</ul></details>`).join("")}</div>`);
 }

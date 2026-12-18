@@ -359,7 +359,8 @@ body:JSON.stringify({email:document.getElementById("em").value.trim(),password:d
 .then(function(r){return r.json().then(function(j){return[r.ok,j]})})
 .then(function(x){if(x[0])location.replace("/");else{e.textContent=x[1].error||"Impossible de se connecter.";b.disabled=false}})
 .catch(function(){e.textContent="Réseau indisponible. Réessayez.";b.disabled=false})};
-</script></main></body></html>"""
+</script><a href="https://github.com/gelimorto2/temoin" target="_blank" rel="noopener" style="display:block;margin-top:22px;text-align:center;font-size:13px;color:inherit">Code ouvert : vérifie-le sur GitHub</a>
+</main></body></html>"""
 
 
 def login_page():
