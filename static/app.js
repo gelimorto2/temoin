@@ -903,15 +903,20 @@ async function home() {
 function welcome(step = 0) {
   setTop("");
   const S = [
-    ["rec", "Filmez, c'est à l'abri", "La vidéo part sur le serveur pendant que vous filmez. Si on vous prend le téléphone, ce qui est déjà parti est gardé. Un proche peut suivre en direct."],
-    ["layers", "Publiez, d'autres témoins vous retrouvent", "Si vous le choisissez, la vidéo est publiée avec les visages floutés. Les vidéos du même moment sont réunies : plusieurs angles, plusieurs témoins."],
-    ["scale", "Connaissez vos droits", "Que faire pendant un contrôle, si quelqu'un est frappé, si vous êtes blessé. Et de l'aide pour porter plainte."],
-    ["home", "Gardez Témoin sous la main", "Touchez les trois points ⋮ en haut à droite de Témoin, puis « Ajouter à l'écran d'accueil » (« Add to Home Screen »). Témoin s'ouvrira ensuite en un geste, comme une appli."],
+    ["rec", "Filmez. C'est à l'abri.", "La vidéo part sur le serveur pendant que vous filmez. Si on vous prend le téléphone, ce qui est parti est gardé.",
+      `<div class="ov-sync"><div class="ovr"><span class="ovdot"></span><b>Téléphone</b><em id="ohtc">00:00:00</em></div><div class="ovarr">${ic("chev", "vdc")}</div><div class="ovr ok">${ic("check", "sm")}<b>Serveur</b><em id="ohsv">00:00:00</em></div></div>`],
+    ["lock", "Rien n'est publié sans vous", "Vos vidéos sont privées. Si vous choisissez de publier, les visages sont floutés.",
+      `<div class="ov-steps"><span class="on">${ic("lock", "sm")}Privée</span><i></i><span>${ic("blur", "sm")}Floutée</span><i></i><span>${ic("eye", "sm")}Publiée si vous voulez</span></div>`],
+    ["sos", "Prévenez, soyez prévenu·e", "SOS en cas d'urgence, Signaler pour prévenir les autres témoins, Alertes quand ça bouge près de vous.",
+      `<div class="ov-btns"><span class="s">${ic("sos", "sm")}SOS</span><span>${ic("pin", "sm")}Signaler</span><span>${ic("bell", "sm")}Alertes</span></div>`],
+    ["scale", "Vos droits en 5 minutes", "Juste après, une checklist : avant, pendant et après la manif.",
+      `<div class="ov-rights"><span>${ic("check", "sm")}Filmer est permis</span><span>${ic("check", "sm")}Le droit de se taire</span><span>${ic("check", "sm")}Avocat, médecin, un proche</span></div>`],
+    ["home", "Gardez Témoin sous la main", "Touchez les trois points ⋮ en haut à droite de Témoin, puis « Ajouter à l'écran d'accueil ». Témoin s'ouvrira en un geste, comme une appli.", ""],
   ];
-  const [i, t, txt] = S[step];
+  const [i, t, txt, vis] = S[step];
   setView(`<div class="onb">
       <div class="onbhead"><div class="onbdots">${S.map((_, k) => `<i class="${k === step ? "on" : ""}"></i>`).join("")}</div>${themeSeg()}</div>
-      ${step === 0 ? `<span class="onbkick">Bienvenue sur Témoin</span>` : ""}<div class="onbic ani a-${i}" aria-hidden="true">${ic(i, "lg")}</div><h2>${t}</h2><p>${txt}</p>
+      ${step === 0 ? `<span class="onbkick">Bienvenue sur Témoin</span>` : ""}${vis ? `<div class="onbvis" aria-hidden="true">${vis}</div>` : `<div class="onbic ani a-${i}" aria-hidden="true">${ic(i, "lg")}</div>`}<h2>${t}</h2><p>${txt}</p>
       <div class="onbbot">${step < S.length - 1 ? `<button class="btn primary block" id="nx">Suivant</button><button class="btn ghost block" id="skip">Passer</button>`
         : `${A2HS_OK ? `<button class="btn block" id="a2hs">${ic("plus", "sm")}Ajouter à l'écran d'accueil</button>` : ""}${me ? `<a class="btn primary block" id="go" href="#/">C'est parti</a>`
         : `<a class="btn primary block" id="go" href="#/login">Se connecter avec Telegram</a>`}`}</div></div>`, {focus: true});
@@ -2552,15 +2557,30 @@ function emailSheet() {
   });
 }
 const RFX = [
-  ["Vos droits fondamentaux", [
-    ["rec", "Filmer est permis", "Dans l'espace public, vous pouvez filmer, y compris la police en intervention."],
-    ["eye", "Contrôle d'identité", "Restez calme et demandez le motif. Sans papiers, la vérification dure 4 heures au maximum."],
+  ["Avant de partir", [
+    ["phone", "Téléphone chargé", "Batterie pleine, et une batterie externe si vous pouvez."],
+    ["lock", "Un code pour déverrouiller", "Un code plutôt que l'empreinte ou le visage."],
+    ["pen", "La Legal team sur le bras", "Écrivez 07 53 05 25 30 au feutre : même sans téléphone, vous l'aurez."],
+    ["users", "Un proche prévenu", "Dites-lui où vous allez et quand vous pensez rentrer."],
+    ["doc", "Une pièce d'identité", "Elle évite une vérification d'identité, qui peut durer jusqu'à 4 heures."]]],
+  ["Pendant", [
+    ["rec", "Filmer est permis", "Dans l'espace public, vous pouvez filmer, y compris la police. Filmez à distance, en continu."],
+    ["users", "Restez groupé·es", "Gardez un œil sur vos ami·es et repérez les sorties."],
+    ["eye", "Contrôle d'identité", "Restez calme, mains visibles, et demandez le motif."]]],
+  ["Si vous êtes interpellé·e", [
+    ["shield", "Ne résistez pas", "Même si c'est injuste : vous contesterez après."],
     ["lock", "Le droit de se taire", "En garde à vue, vous pouvez ne rien dire d'autre que votre identité."],
-    ["user", "Avocat, médecin, un proche", "En garde à vue, demandez-les dès le début : c'est votre droit."],
+    ["user", "Avocat, médecin, un proche", "Demandez-les dès le début de la garde à vue : c'est votre droit."],
     ["doc", "Relisez avant de signer", "Vous pouvez refuser de signer un procès-verbal avec lequel vous n'êtes pas d'accord."]]],
+  ["Après", [
+    ["clock", "Notez tout", "Heure, lieu, ce qui s'est passé, et le numéro RIO des agents s'il était visible."],
+    ["alert", "Blessé·e ? Un certificat", "Voyez un médecin vite et demandez un certificat médical avec l'ITT."],
+    ["folder", "Gardez vos vidéos", "Elles restent à l'abri sur Témoin. Ne les effacez pas."]]],
 ];
 const RFX_KEEP = [
-  "Pour signaler un abus : le Défenseur des droits, 09 69 39 00 00 (appel non surtaxé).",
+  'Legal team : <a href="tel:0753052530">07&nbsp;53&nbsp;05&nbsp;25&nbsp;30</a>',
+  'Signaler un abus : Défenseur des droits, <a href="tel:0969390000">09&nbsp;69&nbsp;39&nbsp;00&nbsp;00</a> (appel non surtaxé)',
+  'Danger immédiat : <a href="tel:112">112</a>',
 ];
 function reflexesView(then = "#/", first = false) {
   topBar({title: "Les bons réflexes"});
@@ -2568,12 +2588,12 @@ function reflexesView(then = "#/", first = false) {
   let k = 0;
   setView(`<div class="rfx">
     <div class="rfhero"><span class="onbkick">Checklist</span><h2><mark>Vos droits,</mark><br><mark>vos réflexes.</mark></h2>
-      <p>L'essentiel en une minute. Touchez chaque point une fois lu.</p></div>
+      <p>Avant, pendant et après la manif. Touchez chaque point une fois fait.</p></div>
     <div class="rfprog" aria-live="polite"><div class="rfbar"><i id="rfbar"></i></div><span id="rfn"></span></div>
     ${RFX.map(([h, its], si) => `<section class="rfsec"><h3><span>0${si + 1}</span>${h}</h3>
       ${its.map(([i, t, x]) => `<button class="rf" data-k="${esc(t)}" aria-pressed="${!!ck[t]}"><span class="rfi">${ic(i)}</span><span class="rft"><b>${t}</b><small>${x}</small></span><span class="rfc">${ic("check", "sm")}</span></button>`).join("")}</section>`).join("")}
     <section class="keep"><h3>${ic("alert")}À retenir</h3>
-      <ol>${RFX_KEEP.map(x => `<li><span>${x.replace("09 69 39 00 00", '<a href="tel:0969390000">09&nbsp;69&nbsp;39&nbsp;00&nbsp;00</a>')}</span></li>`).join("")}</ol></section>
+      <ol>${RFX_KEEP.map(x => `<li><span>${x}</span></li>`).join("")}</ol></section>
     <p class="help rflegal">Infos générales, pas un avis juridique. Le détail est dans l'onglet Droits.</p>
     <div class="rfgo"><button class="btn primary block" id="rfdone">${first ? "C'est noté, on y va" : "Terminé"}</button></div></div>`, {focus: true});
   const upd = () => { const c = P.get("rfx", {}), n = RFX.reduce((s, [, its]) => s + its.filter(([, t]) => c[t]).length, 0);

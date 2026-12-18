@@ -1509,3 +1509,24 @@ html,body{overflow:hidden;overscroll-behavior:none;position:fixed;width:100%}
 .tfull{margin:0 0 14px}
 .tfull summary{cursor:pointer;padding:10px 0;color:var(--fg2);text-decoration:underline;font-size:14px}
 .tfull .termsbox{margin-top:6px}
+
+.onbvis{margin:6px 0 22px}
+.ov-sync{display:grid;gap:6px}
+.ovr{display:flex;align-items:center;gap:10px;padding:12px 14px;background:var(--s1);border:2px solid var(--line)}
+.ovr b{flex:1;font-family:var(--hd);text-transform:uppercase;font-size:18px;letter-spacing:.02em}
+.ovr em{font-style:normal;font-variant-numeric:tabular-nums;font-family:ui-monospace,monospace;font-size:15px;color:var(--fg2)}
+.ovr .ovdot{width:12px;height:12px;border-radius:50%;background:var(--rec);animation:sigp 1.4s infinite}
+.ovr.ok{border-color:#3ccf8e}.ovr.ok .ic{color:#3ccf8e}
+.ovarr{display:grid;place-items:center;color:var(--mut)}.ovarr .vdc{transform:rotate(90deg);width:20px;height:20px;animation:ovdown 1.2s ease-in-out infinite}
+@keyframes ovdown{0%,100%{transform:rotate(90deg) translateX(-3px);opacity:.4}50%{transform:rotate(90deg) translateX(3px);opacity:1}}
+.ov-steps{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ov-steps span{display:inline-flex;align-items:center;gap:6px;padding:9px 11px;border:2px solid var(--line);font-family:var(--hd);text-transform:uppercase;font-size:15px}
+.ov-steps span.on{border-color:var(--yel,#ffd400);color:var(--yel,#ffd400)}
+.ov-steps i{width:14px;height:2px;background:var(--line)}
+.ov-btns{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.ov-btns span{display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 4px;border:2px solid var(--fg);font-family:var(--hd);text-transform:uppercase;font-size:16px}
+.ov-btns span.s{background:var(--sos);border-color:var(--sos);color:#fff}
+.ov-rights{display:grid;gap:8px}
+.ov-rights span{display:flex;align-items:center;gap:10px;padding:11px 14px;background:var(--s1);border-left:3px solid var(--yel,#ffd400);font-weight:600}
+.ov-rights .ic{color:var(--yel,#ffd400)}
+@media (prefers-reduced-motion:reduce){.ovr .ovdot,.ovarr .vdc{animation:none}}
