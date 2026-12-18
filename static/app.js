@@ -836,7 +836,7 @@ async function home() {
           <button class="hb" id="hsig" aria-label="Signaler sur la carte">${ic("pin")}<span>Signaler</span></button>
         </div>
         <div class="hrow sm hshare">
-          <button class="hb share" id="rdvsh" aria-label="Prévenir mes amis">${ic("share")}<span>Prévenir mes amis</span></button>
+          <button class="hb share" id="rdvsh" aria-label="Prévenir mes amis">${ic("share")}<span>Partager</span></button>
           <a class="hb" href="#/zones" aria-label="Alertes">${ic("bell")}<span>Alertes</span></a>
         </div>
         <div class="hrow sm hshare">

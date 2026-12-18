@@ -1477,3 +1477,7 @@ html,body{overflow:hidden;overscroll-behavior:none;position:fixed;width:100%}
 
 .hb.wide{height:60px;font-size:20px}.hb.wide .ic{width:24px;height:24px}
 .hrow:has(.hb.wide){margin-top:10px}
+
+.pane{padding-bottom:36px}
+.hshare .hb{min-width:0}
+.hb span{min-width:0;overflow:hidden;text-overflow:ellipsis}
