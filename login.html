@@ -7,9 +7,9 @@
 <meta name="description" content="Manifestants ? Assurez votre sécurité ici.">
 <meta name="robots" content="noindex,nofollow">
 <meta name="theme-color" content="#0a0a0a">
-<script>try{var t=localStorage.getItem("wb_theme");if(t==="light"){document.documentElement.dataset.theme="light";document.querySelector('meta[name="theme-color"]').content="#f7f7f8"}}catch(e){}</script>
+<script nonce="__CSP_NONCE__">try{var t=localStorage.getItem("wb_theme");if(t==="light"){document.documentElement.dataset.theme="light";document.querySelector('meta[name="theme-color"]').content="#f7f7f8"}}catch(e){}</script>
 <meta name="color-scheme" content="dark">
-<script>(function(){function fit(){try{var h=Math.round((window.visualViewport&&window.visualViewport.height)||window.innerHeight);if(h>200)document.documentElement.style.setProperty("--vh",Math.min(h,window.innerHeight||h)+"px")}catch(e){}}
+<script nonce="__CSP_NONCE__">(function(){function fit(){try{var h=Math.round((window.visualViewport&&window.visualViewport.height)||window.innerHeight);if(h>200)document.documentElement.style.setProperty("--vh",Math.min(h,window.innerHeight||h)+"px")}catch(e){}}
 fit();addEventListener("resize",fit);addEventListener("orientationchange",function(){setTimeout(fit,250)});if(window.visualViewport)visualViewport.addEventListener("resize",fit);addEventListener("pageshow",fit);addEventListener("load",fit)})()</script>
 <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
@@ -118,6 +118,7 @@ html,body{height:100%}
       <form class="fm" id="f" autocomplete="on">
         <div id="fe"><input id="em" type="text" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" placeholder="Email ou pseudo" maxlength="254" aria-label="Email ou pseudo"><p class="help" style="margin:10px 0 0;font-size:13px" id="emh"></p></div>
         <div id="fp" hidden><input id="pw" type="password" autocomplete="new-password" placeholder="8 caractères minimum" maxlength="200" aria-label="Mot de passe"></div>
+        <div id="fc" hidden><input id="cd" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="Code 2FA (6 chiffres)" maxlength="6" aria-label="Code de vérification"></div>
         <div id="e" role="alert"></div>
         <button class="btn primary" id="go" type="submit">Continuer</button>
         <button class="more" id="sw" type="button"></button>
@@ -129,7 +130,7 @@ html,body{height:100%}
   </main>
 </div>
 
-<script>
+<script nonce="__CSP_NONCE__">
 var $=function(i){return document.getElementById(i)},e=$("e"),f=$("f"),step=1,login=/[?&]m=login/.test(location.search),reg=!login;
 var s2=/[?&]s=2/.test(location.search);
 $("p1").hidden=s2;$("p2").hidden=!s2;
@@ -138,30 +139,30 @@ $("p2h").innerHTML=l?"Se connecter<br><mark>et reprendre où vous étiez.</mark>
 $("p2t").textContent=l?"Avec votre email ou votre pseudo et votre mot de passe, ou par le bot Telegram.":"Choisissez comment créer votre compte. Les deux donnent accès à tout Témoin.";
 $("mailtxt").textContent=l?"Se connecter avec un email ou pseudo":"Créer avec un email ou un pseudo";
 $("sw").textContent=l?"Pas encore de compte ? Créer un compte":"Déjà un compte ? Se connecter";
-$("pw").autocomplete=l?"current-password":"new-password";setStep(step,true)}
-function setStep(n,keep){step=n;$("fe").hidden=n!==1;$("fp").hidden=n!==2;
-$("go").textContent=n===1?"Continuer":(login?"Se connecter":"Créer mon compte");
-$("p3h").innerHTML=n===1?"Votre <mark>email ou pseudo</mark>":"Votre <mark>mot de passe</mark>";
-if(keep)return;e.textContent="";var t=$(n===1?"em":"pw");setTimeout(function(){t.focus()},40)}
+$("pw").autocomplete=l?"current-password":"new-password";setStep(step===3?2:step,true)}
+function setStep(n,keep){step=n;$("fe").hidden=n!==1;$("fp").hidden=n!==2;$("fc").hidden=n!==3;
+$("go").textContent=n===1?"Continuer":n===3?"Valider":(login?"Se connecter":"Créer mon compte");
+$("p3h").innerHTML=n===1?"Votre <mark>email ou pseudo</mark>":n===3?"Code <mark>2FA</mark>":"Votre <mark>mot de passe</mark>";
+if(keep)return;e.textContent="";var t=$(n===1?"em":n===3?"cd":"pw");setTimeout(function(){t.focus()},40)}
 function openForm(){$("p2").hidden=true;$("p3").hidden=false;setStep(1);try{history.pushState({f:1},"","#email")}catch(x){}}
 function closeForm(){$("p3").hidden=true;$("p2").hidden=false}
 $("mailbtn").onclick=openForm;
 window.addEventListener("popstate",function(){if(!$("p3").hidden)closeForm()});
-$("bk").onclick=function(){if(step===2)setStep(1);else history.back()};
+$("bk").onclick=function(){if(step===3)setStep(2);else if(step===2)setStep(1);else history.back()};
 $("sw").onclick=function(){mode(!login)};
 mode(login);
 $("emh").textContent=login?"":"Un pseudo suffit : aucune donnée personnelle n'est demandée. Pas de récupération possible si vous perdez le mot de passe.";
-function call(path){return fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",
-body:JSON.stringify({email:$("em").value.trim(),password:$("pw").value})}).then(function(r){return r.json().then(function(j){return[r.ok,j]})})}
+function call(path){var payload={email:$("em").value.trim(),password:$("pw").value};if(step===3&&$("cd").value)payload.code=$("cd").value.trim();
+return fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",
+body:JSON.stringify(payload)}).then(function(r){return r.json().then(function(j){return[r.ok,j]})})}
 f.onsubmit=function(ev){ev.preventDefault();
 if(step===1){var v=$("em").value.trim().toLowerCase();if(!(v.indexOf("@")>0?/^[^@\s]+@[^@\s]+$/.test(v):/^[a-z0-9][a-z0-9_.-]{2,23}$/.test(v))){e.textContent="Entrez un email, ou un pseudo de 3 à 24 caractères (lettres, chiffres, . _ -).";return}setStep(2);return}
 var b=$("go");b.disabled=true;e.textContent="";
 call(reg?"auth/web-register":"auth/web-login")
-.then(function(x){
- if(x[0])return x;
- if(reg&&/existe déjà/.test(x[1].error||"")){return call("auth/web-login").then(function(y){if(!y[0])y[1].error="Ce compte existe déjà, mais le mot de passe est incorrect.";return y})}   /* account exists: just sign in */
- return x})
-.then(function(x){b.disabled=false;if(x[0])return location.replace((x[1]&&x[1].next)||"/");e.textContent=x[1].error||"Impossible de se connecter."})
+.then(function(x){b.disabled=false;
+if(x[0]&&x[1]&&x[1].need_totp){setStep(3);return}
+if(x[0])return location.replace((x[1]&&x[1].next)||"/");
+e.textContent=x[1].error||"Impossible de se connecter."})
 .catch(function(){e.textContent="Réseau indisponible. Réessayez.";b.disabled=false})};
 </script>
 </body>

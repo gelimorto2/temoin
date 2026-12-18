@@ -132,8 +132,9 @@ function city(lat, lon) {
 const whereTxt = r => r.place ? r.place + (city(r.lat, r.lon) ? `, ${city(r.lat, r.lon)}` : "") : (city(r.lat, r.lon) || "Lieu approximatif");
 
 let viewT = Date.now();   // when the current screen was drawn: sign-in calls send how long the form was open (anti-bot)
-async function api(path, body, ms = 45000) {
-  const opt = body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
+async function api(path, body, ms = 45000, extraHeaders = null) {
+  const hdrs = Object.assign({}, extraHeaders || {}, body === undefined ? {} : {"Content-Type": "application/json"});
+  const opt = body === undefined ? {headers: hdrs} : {method: "POST", headers: hdrs, body: JSON.stringify(body)};
   let r;
   const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), ms);
   try { r = await fetch(path, Object.assign(opt, {signal: ctl.signal})); }
@@ -791,7 +792,10 @@ const shareMsg = () => SHARE_MSG.replace("👉 https://temoin.eu", "👉 " + myL
 const RANKS = [[0, "Témoin"], [1, "Relais"], [3, "Porte-voix"], [5, "Éclaireur·se"], [10, "Ambassadeur·rice"]];
 const rankOf = n => { let r = RANKS[0], nx = null; for (const x of RANKS) { if (n >= x[0]) r = x; else { nx = x; break; } } return {name: r[1], next: nx}; };
 let _qrLib;
-function qrLib() { return _qrLib || (_qrLib = new Promise((ok, no) => { const sc = document.createElement("script"); sc.src = "qrcode.min.js"; sc.onload = () => ok(window.qrcode); sc.onerror = no; document.head.appendChild(sc); })); }
+function qrLib() {
+  if (window.qrcode) return Promise.resolve(window.qrcode);
+  return _qrLib || (_qrLib = new Promise((ok, no) => { const sc = document.createElement("script"); sc.src = "vendor/qrcode.js"; sc.onload = () => ok(window.qrcode); sc.onerror = no; document.head.appendChild(sc); }));
+}
 async function qrInto(img, url) { try { const Q = await qrLib(), q = Q(0, "M"); q.addData(url); q.make(); img.src = q.createDataURL(8, 0); } catch {} }
 function inviteInfo() {
   const n = (me && me.invites) || 0, rk = rankOf(n), step = Math.round(((me && me.ref_step) || 120) / 60), mx = (me && me.ref_max) || 10;
@@ -996,7 +1000,7 @@ function welcome(step = 0) {
       <div class="onbhead"><div class="onbdots">${S.map((_, k) => `<i class="${k === step ? "on" : ""}"></i>`).join("")}</div>${themeSeg()}</div>
       ${step === 0 ? `<span class="onbkick">Bienvenue sur Témoin</span>` : ""}${vis ? `<div class="onbvis" aria-hidden="true">${vis}</div>` : `<div class="onbic ani a-${i}" aria-hidden="true">${ic(i, "lg")}</div>`}<h2>${t}</h2><p>${txt}</p>
       <div class="onbbot">${step < S.length - 1 ? `<button class="btn primary block" id="nx">Suivant</button><button class="btn ghost block" id="skip">Passer</button>`
-        : `${A2HS_OK ? `<button class="btn block" id="a2hs">${ic("plus", "sm")}Ajouter à l'écran d'accueil</button>` : ""}${me ? `<a class="btn primary block" id="go" href="#/">C'est parti</a>`
+        : `${a2hsOk() ? `<button class="btn block" id="a2hs">${ic("plus", "sm")}Ajouter à l'écran d'accueil</button>` : ""}${me ? `<a class="btn primary block" id="go" href="#/">C'est parti</a>`
         : `<a class="btn primary block" id="go" href="#/login">Se connecter avec Telegram</a>`}`}</div></div>`, {focus: true});
   wireTheme();
   const tc = $("#ohtc"), sv = $("#ohsv");
@@ -1010,7 +1014,7 @@ function welcome(step = 0) {
   }
   const nx = $("#nx"); if (nx) nx.onclick = () => welcome(step + 1);
   const sk = $("#skip"); if (sk) sk.onclick = () => welcome(S.length - 1);
-  const ah = $("#a2hs"); if (ah) ah.onclick = () => { try { TGW.addToHomeScreen(); } catch {} };
+  const ah = $("#a2hs"); if (ah) ah.onclick = () => { try { const w = getTGW(); if (w) w.addToHomeScreen(); } catch {} };
   $$("#go,#go2,#later").forEach(a => a.onclick = () => { P.set("onb2", true); if (a.id !== "later") afterLogin = "#/"; });
 }
 async function dossiersView() {
@@ -1188,7 +1192,7 @@ async function reportView(id) {
     ${r.status === "rejected" && r.offtopic && !r.appeal ? `<button class="btn primary block" id="appeal" style="margin-top:12px">${ic("users")}Demander une réanalyse</button>` : ""}
     ${r.status === "failed" && r.original ? `<button class="btn primary block" id="retry" style="margin-top:12px">${ic("blur")}Relancer le floutage</button>` : ""}
     ${r.status === "awaiting_media" ? `<label class="btn primary block" style="margin-top:12px" for="resume">${ic("video")}Reprendre l'envoi</label><input type="file" id="resume" accept="video/*,image/*" class="sr">` : ""}</div>`
-    : r.mine && r.witness_threads ? `<a class="owner" href="#/inbox" style="display:block" onclick="inboxTab='msgs'"><h3>${ic("users", "sm")}${r.witness_threads} témoin${r.witness_threads > 1 ? "s" : ""} vous ${r.witness_threads > 1 ? "ont" : "a"} écrit</h3><p>Touchez pour lire leurs messages.</p></a>` : "";
+    : r.mine && r.witness_threads ? `<a class="owner" href="#/inbox?tab=msgs" style="display:block"><h3>${ic("users", "sm")}${r.witness_threads} témoin${r.witness_threads > 1 ? "s" : ""} vous ${r.witness_threads > 1 ? "ont" : "a"} écrit</h3><p>Touchez pour lire leurs messages.</p></a>` : "";
   if (r.mine) {
     const pubd = r.status === "published", mod = r.status === "moderation", rej = r.status === "rejected";
     const blurred = ready && !["failed", "awaiting_media", "live"].includes(r.status) && r.blurred !== false;
@@ -1936,7 +1940,7 @@ function wizard(demoStep) {
 
   if (n === 0) {
     const has = d.file || d.demo;
-    const pv = has ? `<div class="preview">${d.url ? (d.kind === "video" ? `<video src="${d.url}#t=0.1" controls controlslist="nodownload noremoteplayback" disablepictureinpicture playsinline muted preload="metadata"></video>` : `<img src="${d.url}" alt="">`) : `<img src="thumb/1" alt="" onerror="this.remove()">`}</div>
+    const pv = has ? `<div class="preview">${d.url ? (d.kind === "video" ? `<video src="${d.url}#t=0.1" controls controlslist="nodownload noremoteplayback" disablepictureinpicture playsinline muted preload="metadata"></video>` : `<img src="${d.url}" alt="">`) : `<img src="thumb/1" alt="" data-rmerr="1">`}</div>
       <div class="fileline">${ic(d.kind === "image" ? "image" : "video", "sm")}<span class="grow">${esc(short(fname(d), 26))} · ${d.file ? mb(d.file.size) : "8 Mo"}${d.dur ? " · " + mmss(d.dur) : ""}</span><label class="btn sm" for="file">Changer</label></div>
       ${d.dur > 180 ? `<div class="notice warn">${ic("alert")}<div>La vidéo dure plus de 3 min : seules les 3 premières minutes seront publiées.</div></div>` : ""}`
       : `<div class="pickers">
@@ -1947,6 +1951,7 @@ function wizard(demoStep) {
       ${pv}<input type="file" id="file" accept="video/*,image/*" class="sr"><input type="file" id="cam" accept="video/*" capture="environment" class="sr">
       <div class="notice">${ic("lock")}<div>La vidéo devient un <b>dossier privé</b>. Une copie <b>floutée</b> est préparée au cas où vous voudriez la publier, et l'original envoyé est <b>supprimé du serveur</b> : gardez-le sur votre téléphone.</div></div>
       <div class="notice">${ic("lock")}<div>Gardez la vidéo d'origine sur votre téléphone : c'est votre preuve, avec sa date.</div></div>`), {focus: true});
+    $$("img[data-rmerr]").forEach(img => { img.onerror = () => img.remove(); });
     const pick = e => {
       const f = e.target.files[0]; if (!f) return;
       if (f.size > 150 * 1024 * 1024) return err("Fichier trop lourd (150 Mo max).");
@@ -2389,7 +2394,7 @@ function processing(id, d, demo) {
         <div class="pstep ${st(1)}"><div class="pdot">${dot(1)}</div><div style="flex:1;min-width:0"><b>Floutage des visages</b><small id="s1"></small>${stage === 1 && !fail ? '<div class="pbar"><i id="b1"></i></div>' : ""}</div></div>
         <div class="pstep ${st(3)}"><div class="pdot">${dot(3)}</div><div><b>Dossier privé prêt</b><small>Privé</small></div></div>
         ${!fail && stage === 1 && me ? `<button class="faster" id="pfast">${ic("heart")}<span><b>Marre d'attendre ?</b><small>Chaque pote inscrit avec votre lien fait passer vos vidéos ${Math.round((me.ref_step || 120) / 60)} min plus tôt. Vous : ${me.invites || 0} invité${(me.invites || 0) > 1 ? "s" : ""}.</small></span>${ic("chev", "sm")}</button>` : ""}
-        ${fail ? `<a class="btn primary block" href="#/report/${id}" style="margin-top:8px">Voir le signalement</a>`
+        ${fail ? `<a class="btn primary block" href="#/report/${esc(id)}" style="margin-top:8px">Voir le signalement</a>`
           : stage >= 3 ? `<button class="btn primary block" id="pcont">${ic("check")}Continuer</button>`
           : `<button class="btn block" id="hide">Masquer</button>`}</div>`;
       const h = $("#hide"); if (h) h.onclick = goBack;
@@ -2431,12 +2436,13 @@ function otpWire(input, submit) {
   input.oninput = () => { input.value = input.value.replace(/\D/g, "").slice(0, 6); if (input.value.length === 6) submit(); };
 }
 
-// ---- sign-in: Telegram only. The app opens from the bot; outside Telegram this screen points back to it.
+// ---- sign-in: Telegram or web. The app opens from Telegram or /login.
 let AUTH = {bot: ""};
-const TGW = window.Telegram && window.Telegram.WebApp;
-const A2HS_OK = !!(TGW && TGW.initData && TGW.addToHomeScreen);   // Telegram's "Add to Home Screen" (Bot API 8.0+)
+function getTGW() { return window.Telegram && window.Telegram.WebApp; }
+function a2hsOk() { const w = getTGW(); return !!(w && w.initData && w.addToHomeScreen); }   // Telegram's "Add to Home Screen" (Bot API 8.0+)
 function loginView(note = "") {
-  if (!(TGW && TGW.initData)) return location.replace("login");   // normal browser: email / Telegram login page
+  const w = getTGW();
+  if (!(w && w.initData)) return location.replace("login");   // normal browser: email / Telegram login page
   topBar({title: "", back: true});
   setView(`<div class="auth"><h2>Connexion par Telegram</h2>
     <p class="help">Témoin s'ouvre depuis Telegram. Votre compte est lié à votre identifiant Telegram, rien d'autre : ni nom, ni numéro, ni email ne sont conservés.</p>
@@ -2450,14 +2456,14 @@ async function done(msg) {
 }
 
 // put a new photo into a photo button without redrawing the screen (what was typed stays)
-const setPhotoBtn = (btn, url) => { if (btn) btn.innerHTML = `<img src="${url}" alt=""><span class="avedit">${ic("image", "sm")}</span>`; };
+const setPhotoBtn = (btn, url) => { if (btn) btn.innerHTML = `<img src="${esc(url)}" alt=""><span class="avedit">${ic("image", "sm")}</span>`; };
 
 /* ---------- PROFIL (after sign-up) ---------- */
 function profileSetup(then) {
   topBar({title: "Votre profil"});
   const av = avatarGet();
   setView(`<div class="pad"><p class="help" style="margin-top:6px">Votre pseudo apparaît auprès de vos amis, et sur vos vidéos publiées seulement si vous le choisissez. Pas de vrai nom : restez prudent·e.</p>
-    <div class="profedit" style="margin-top:14px"><button class="avatar avbtn" id="pph" aria-label="Photo">${av ? `<img src="${av}" alt="">` : ic("user")}<span class="avedit">${ic("image", "sm")}</span></button>
+    <div class="profedit" style="margin-top:14px"><button class="avatar avbtn" id="pph" aria-label="Photo">${av ? `<img src="${esc(av)}" alt="">` : ic("user")}<span class="avedit">${ic("image", "sm")}</span></button>
       <div class="field" style="flex:1;margin:0"><label for="pps">Pseudo</label><input class="input" id="pps" maxlength="24" placeholder="ex. Témoin13" value="${esc(me && me.pseudo || "")}"></div></div>
     
     <label class="switch" style="margin:14px 0 4px"><span><b>Montrer mon pseudo et ma photo sur mes vidéos publiées</b><small style="display:block;color:var(--mut)">Désactivé = « Témoin anonyme » (recommandé)</small></span><input type="checkbox" id="apub"></label>
@@ -2532,7 +2538,38 @@ function guideView(step = 0, then = "#/") {
 /* ---------- ACCOUNT ---------- */
 // profile photo: on this phone only (no public profile anywhere in Témoin, so nothing to send to the server)
 const avKey = () => "wb_avatar_" + (me ? (me.email || me.provider || "") : "");
-const avatarGet = () => { if (me && me.has_avatar) return "api/account/myavatar?v=" + (me.av_v || 0); try { return localStorage.getItem(avKey()); } catch { return null; } };
+const SAFE_AVATAR = /^(api\/account\/myavatar\?v=\d+|data:image\/jpeg;base64,[A-Za-z0-9+/=]+)$/;
+const avatarGet = () => {
+  if (me && me.has_avatar) return "api/account/myavatar?v=" + (Number(me.av_v) || 0);
+  try { const v = localStorage.getItem(avKey()); return v && SAFE_AVATAR.test(v) ? v : null; } catch { return null; }
+};
+async function wipeLocalSensitive() {
+  try {
+    const rm = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && (k.startsWith("wb_avatar_") || ["wb_ai_sessions", "wb_proche", "wb_seen", "wb_signed", "wb_rfx", "wb_email_ask"].includes(k))) rm.push(k);
+    }
+    rm.forEach(k => localStorage.removeItem(k));
+  } catch {}
+  try {
+    await new Promise(res => {
+      const rq = indexedDB.open("temoin", 2);
+      rq.onsuccess = () => {
+        try {
+          const db = rq.result;
+          const stores = [...db.objectStoreNames];
+          if (!stores.length) { db.close(); return res(); }
+          const tx = db.transaction(stores, "readwrite");
+          stores.forEach(s => tx.objectStore(s).clear());
+          tx.oncomplete = tx.onerror = () => { db.close(); res(); };
+        } catch { res(); }
+      };
+      rq.onerror = rq.onblocked = () => res();
+    });
+  } catch {}
+  try { Object.keys(aiChats).forEach(k => delete aiChats[k]); jobs.clear(); } catch {}
+}
 function avatarPick() {
   const inp = document.createElement("input"); inp.type = "file"; inp.accept = "image/*";
   inp.onchange = () => {
@@ -2554,11 +2591,11 @@ function avatarPick() {
   inp.click();
 }
 function deleteAccountSheet() {
-  const oauth = !!me.provider;
+  const needPw = !!(me && me.has_password);
   sheet(`<h3>Supprimer mon compte ?</h3>
     <p class="help" style="margin-bottom:12px">Tout est effacé du serveur, définitivement : vos vidéos et leurs originaux, les liens envoyés à vos proches, vos conversations, zones suivies et alertes. Gardez une copie de vos vidéos avant.</p>
-    ${oauth ? `<div class="field"><label for="dc">Tapez SUPPRIMER pour confirmer</label><input class="input" id="dc" autocomplete="off" autocapitalize="characters"></div>`
-      : `<div class="field"><label for="dp">Votre mot de passe</label>${pwField("dp", "current-password")}</div>`}
+    ${needPw ? `<div class="field"><label for="dp">Votre mot de passe</label>${pwField("dp", "current-password")}</div>`
+      : `<div class="field"><label for="dc">Tapez SUPPRIMER pour confirmer</label><input class="input" id="dc" autocomplete="off" autocapitalize="characters"></div>`}
     <div class="err" id="de"></div>
     <button class="btn danger block" id="dyes">Supprimer définitivement</button><button class="btn ghost block" id="dno">Annuler</button>`, (pn, close) => {
     wireEyes();
@@ -2566,9 +2603,11 @@ function deleteAccountSheet() {
     $("#dyes", pn).onclick = async () => {
       const b = $("#dyes", pn); b.disabled = true;
       try {
-        await api("api/account/delete", oauth ? {confirm: $("#dc", pn).value} : {password: $("#dp", pn).value});
-        try { localStorage.removeItem(avKey()); } catch {}
-        close(); me = null; toast("Compte supprimé."); location.hash = "#/";
+        await api("api/account/delete", needPw ? {password: $("#dp", pn).value} : {confirm: $("#dc", pn).value});
+        await wipeLocalSensitive();
+        close(); me = null; toast("Compte supprimé.");
+        const w = getTGW();
+        if (w && w.initData) location.hash = "#/"; else location.replace("login");
       } catch (e) { $("#de", pn).textContent = e.message; b.disabled = false; }
     };
   });
@@ -2594,7 +2633,7 @@ const HISTORY = [
   ["0.7", "3 décembre 2026", ["Nouveau design « Reportage »", "Application Android avec codes d'erreur"]],
 ];
 const TERMS_V = "2026-12-16";
-const TERMS_HTML = "<h3>1. Ce qu&#x27;est Témoin</h3><p>Témoin est un outil pour filmer, mettre à l&#x27;abri et, si vous le décidez, publier des vidéos d&#x27;événements publics et d&#x27;interventions des forces de l&#x27;ordre, avec les visages floutés.</p><p>Ce n&#x27;est pas un service d&#x27;urgence et ce n&#x27;est pas un conseil juridique. En cas de danger, appelez le 112.</p><h3>2. Votre compte</h3><p>Un compte est nécessaire pour utiliser Témoin. Vous avez au moins 15 ans.</p><p>Vous êtes responsable de votre compte. Une personne ne peut avoir qu&#x27;un compte actif.</p><h3>3. Vos vidéos</h3><p>Vos vidéos restent les vôtres. Elles sont privées par défaut : vous seul·e les voyez tant que vous ne les publiez pas.</p><p>Les vidéos non publiées sont limitées à 2 Go par compte. Au-delà, il faut en publier ou en supprimer.</p><p>Quand vous publiez, vous autorisez Témoin à diffuser la version floutée dans l&#x27;appli et sur la carte. Vous pouvez la supprimer à tout moment.</p><h3>4. Règles de publication</h3><p>Ne publiez que des faits réels, sans montage, sans mise en scène et en lien avec l&#x27;objet de Témoin.</p><p>Pas de visage reconnaissable, de nom, d&#x27;adresse, de plaque ou de numéro de téléphone lisibles. Pas de menace, de harcèlement, de haine, ni d&#x27;accusation sans preuve dans la description.</p><p>Le floutage automatique ne peut pas être garanti à 100 % : vérifiez la version floutée avant de publier.</p><h3>5. Analyse par IA et modération</h3><p>Avant publication, une intelligence artificielle regarde la version floutée pour vérifier qu&#x27;elle peut être publiée. Cette analyse est faite par des services d&#x27;IA situés hors de l&#x27;Union européenne (NVIDIA, et Groq en secours quand le premier ne répond pas) : ils ne reçoivent que des images déjà floutées, jamais la vidéo originale. Un·e modérateur·rice humain·e vérifie en cas de doute.</p><p>Si la vidéo est jugée sans rapport avec Témoin, elle n&#x27;est pas publiée. Vous pouvez demander une réanalyse. Si elle est confirmée hors sujet, le compte est suspendu 24 h.</p><p>Les contenus contraires aux règles peuvent être refusés ou retirés, et les comptes ou appareils suspendus, de façon temporaire ou définitive.</p><h3>6. Signaler sur la carte</h3><p>La fonction « Signaler » place un point anonyme sur la carte pendant 20 minutes, visible par tous. N&#x27;envoyez pas de fausses alertes : un abus peut entraîner une suspension.</p><p>Un signalement ne remplace pas un appel aux secours.</p><h3>7. Vos données</h3><p>Nous gardons une empreinte de votre identifiant Telegram (jamais votre nom, votre numéro ni votre email), vos vidéos, votre position quand vous la donnez, et les réglages de votre compte. Si vous activez les alertes Telegram, nous gardons aussi le numéro de votre conversation avec le bot, uniquement pour vous écrire ; vous pouvez le supprimer à tout moment. La position d&#x27;une vidéo publiée est arrondie à environ 100 m.</p><p>L&#x27;analyse par IA envoie des images floutées à un prestataire d&#x27;IA, uniquement pour cette vérification.</p><p>Vous pouvez supprimer vos vidéos et votre compte depuis l&#x27;appli.</p><h3>8. Responsabilité</h3><p>Vous êtes responsable de ce que vous filmez et publiez. Témoin est fourni tel quel, sans garantie de disponibilité continue.</p><p>Ces conditions peuvent évoluer : vous serez invité·e à les accepter de nouveau si elles changent de façon importante. Elles sont soumises au droit français.</p>";
+const TERMS_HTML = "<h3>1. Ce qu&#x27;est Témoin</h3><p>Témoin est un outil pour filmer, mettre à l&#x27;abri et, si vous le décidez, publier des vidéos d&#x27;événements publics et d&#x27;interventions des forces de l&#x27;ordre, avec les visages floutés.</p><p>Ce n&#x27;est pas un service d&#x27;urgence et ce n&#x27;est pas un conseil juridique. En cas de danger, appelez le 112.</p><h3>2. Votre compte</h3><p>Un compte est nécessaire pour utiliser Témoin. Vous avez au moins 15 ans.</p><p>Vous êtes responsable de votre compte. Une personne ne peut avoir qu&#x27;un compte actif.</p><h3>3. Vos vidéos</h3><p>Vos vidéos restent les vôtres. Elles sont privées par défaut : vous seul·e les voyez tant que vous ne les publiez pas.</p><p>Les vidéos non publiées sont limitées à 2 Go par compte. Au-delà, il faut en publier ou en supprimer.</p><p>Quand vous publiez, vous autorisez Témoin à diffuser la version floutée dans l&#x27;appli et sur la carte. Vous pouvez la supprimer à tout moment.</p><h3>4. Règles de publication</h3><p>Ne publiez que des faits réels, sans montage, sans mise en scène et en lien avec l&#x27;objet de Témoin.</p><p>Pas de visage reconnaissable, de nom, d&#x27;adresse, de plaque ou de numéro de téléphone lisibles. Pas de menace, de harcèlement, de haine, ni d&#x27;accusation sans preuve dans la description.</p><p>Le floutage automatique ne peut pas être garanti à 100 % : vérifiez la version floutée avant de publier.</p><h3>5. Analyse par IA et modération</h3><p>Avant publication, une intelligence artificielle regarde la version floutée pour vérifier qu&#x27;elle peut être publiée. Cette analyse est faite par des services d&#x27;IA situés hors de l&#x27;Union européenne (NVIDIA, et Groq en secours quand le premier ne répond pas) : ils ne reçoivent que des images déjà floutées, jamais la vidéo originale. Un·e modérateur·rice humain·e valide la publication.</p><p>Si la vidéo est jugée sans rapport avec Témoin, elle n&#x27;est pas publiée. Vous pouvez demander une réanalyse. Si elle est confirmée hors sujet, le compte est suspendu 24 h.</p><p>Les contenus contraires aux règles peuvent être refusés ou retirés, et les comptes ou appareils suspendus, de façon temporaire ou définitive.</p><h3>6. Signaler sur la carte</h3><p>La fonction « Signaler » place un point anonyme et arrondi (~100 m) sur la carte pendant 60 minutes, visible par tous. N&#x27;envoyez pas de fausses alertes : un abus peut entraîner une suspension.</p><p>Un signalement ne remplace pas un appel aux secours.</p><h3>7. Vos données</h3><p>Nous gardons une empreinte chiffrée (HMAC avec secret serveur) de votre identifiant de connexion (Telegram, email ou pseudo — jamais votre nom ni votre numéro), vos vidéos, votre position quand vous la donnez, et les réglages de votre compte. Si vous activez les alertes Telegram, nous gardons aussi le numéro de votre conversation avec le bot, uniquement pour vous écrire ; vous pouvez le supprimer à tout moment. La position d&#x27;une vidéo publiée ou d&#x27;un signalement public est arrondie à environ 100 m.</p><p>L&#x27;analyse par IA envoie des images floutées à un prestataire d&#x27;IA, uniquement pour cette vérification. Les sauvegardes chiffrées de la base sont purgées automatiquement sous 7 jours.</p><p>Vous pouvez supprimer vos vidéos et votre compte depuis l&#x27;appli.</p><h3>8. Responsabilité</h3><p>Vous êtes responsable de ce que vous filmez et publiez. Témoin est fourni tel quel, sans garantie de disponibilité continue.</p><p>Ces conditions peuvent évoluer : vous serez invité·e à les accepter de nouveau si elles changent de façon importante. Elles sont soumises au droit français.</p>";
 // first launch (and when the terms change): the app asks to accept them, once per device
 function termsGate(then) {
   document.body.classList.add("offmode");
@@ -2630,10 +2669,11 @@ async function downloadVideo(id, ver, btn) {
   if (btn) btn.disabled = true;
   try {
     const d = await api(`api/reports/${id}/download?v=${ver}`);
-    if (TGW && TGW.initData && TGW.downloadFile && TGW.isVersionAtLeast && TGW.isVersionAtLeast("8.0")) {
-      TGW.downloadFile({url: d.url, file_name: d.name});   // Telegram's own download dialog, then the file lands in the phone's downloads
-    } else if (TGW && TGW.initData && TGW.openLink) {
-      TGW.openLink(d.url);   // older Telegram: the system browser downloads it (the link is signed and short-lived)
+    const w = getTGW();
+    if (w && w.initData && w.downloadFile && w.isVersionAtLeast && w.isVersionAtLeast("8.0")) {
+      w.downloadFile({url: d.url, file_name: d.name});   // Telegram's own download dialog, then the file lands in the phone's downloads
+    } else if (w && w.initData && w.openLink) {
+      w.openLink(d.url);   // older Telegram: the system browser downloads it (the link is signed and short-lived)
     } else {
       const a = document.createElement("a"); a.href = d.url; a.download = d.name; document.body.appendChild(a); a.click(); a.remove();
     }
@@ -2728,8 +2768,8 @@ function a2hsSheet() {
   sheet(`<h3>${ic("home")} Ajouter à l'écran d'accueil</h3>
     <ol class="steps"><li>Touchez les trois points ⋮ en haut à droite de Témoin.</li><li>Choisissez « Ajouter à l'écran d'accueil » (« Add to Home Screen »).</li><li>Confirmez : l'icône Témoin apparaît sur votre téléphone et ouvre l'appli directement.</li></ol>
     <p class="help">Si l'option n'apparaît pas, mettez Telegram à jour.</p>
-    ${A2HS_OK ? `<button class="btn primary block" id="a2hsgo">Ajouter maintenant</button>` : ""}<button class="btn ghost block" id="a2hsx" style="margin-top:8px">Fermer</button>`, (pn, close) => {
-    const g = $("#a2hsgo", pn); if (g) g.onclick = () => { try { TGW.addToHomeScreen(); } catch {} close(); };
+    ${a2hsOk() ? `<button class="btn primary block" id="a2hsgo">Ajouter maintenant</button>` : ""}<button class="btn ghost block" id="a2hsx" style="margin-top:8px">Fermer</button>`, (pn, close) => {
+    const g = $("#a2hsgo", pn); if (g) g.onclick = () => { try { const w = getTGW(); if (w) w.addToHomeScreen(); } catch {} close(); };
     $("#a2hsx", pn).onclick = close;
   });
 }
@@ -2745,9 +2785,9 @@ async function accountView() {
     let n = 0;
     try { n = (await api("api/mine")).reports.length; } catch {}
     const who = me.pseudo || "Témoin anonyme", sub = me.provider === "telegram" ? "Compte Telegram" : "";
-    const how = "Connexion avec Telegram";
+    const how = me.provider === "telegram" ? "Connexion avec Telegram" : "Connexion par mot de passe";
     const av = avatarGet();
-    setView(`<div class="prof"><button class="avatar avbtn" id="avb" aria-label="Changer la photo de profil">${av ? `<img src="${av}" alt="">` : esc(who[0].toUpperCase())}<span class="avedit">${ic("image", "sm")}</span></button><div style="min-width:0"><b>${esc(who)}</b>${me.founder ? `<span class="founder">${ic("spark", "sm")}Témoin fondateur · n°${me.founder}</span>` : ""}${sub ? `<small class="profsub">${esc(sub)}</small>` : ""}<span class="pill ok">${ic("lock")}${how}</span></div></div>
+    setView(`<div class="prof"><button class="avatar avbtn" id="avb" aria-label="Changer la photo de profil">${av ? `<img src="${esc(av)}" alt="">` : esc(who[0].toUpperCase())}<span class="avedit">${ic("image", "sm")}</span></button><div style="min-width:0"><b>${esc(who)}</b>${me.founder ? `<span class="founder">${ic("spark", "sm")}Témoin fondateur · n°${me.founder}</span>` : ""}${sub ? `<small class="profsub">${esc(sub)}</small>` : ""}<span class="pill ok">${ic("lock")}${how}</span></div></div>
       ${me.admin != null ? adminBlock() : ""}
       <div class="list">
         <a class="li" href="#/dossiers">${ic("folder")}<div><b>Mes vidéos</b><small>${n ? n + " vidéo" + (n > 1 ? "s" : "") : "Aucune pour l'instant"}</small></div>${ic("chev", "chev")}</a>
@@ -2768,17 +2808,26 @@ async function accountView() {
         <button class="li" id="violset">${ic("alert")}<div><b>Vidéos avec violences</b><small>${P.get("showviol", false) ? "Montrées directement" : "Avertissement avant de les montrer"}</small></div>${ic("chev", "chev")}</button>
         <a class="li" href="#/apropos">${ic("spark")}<div><b>Quoi de neuf ?${P.get("seen_ver", "") !== HISTORY[0][0] ? ' <i class="newtag">Nouveau</i>' : ""}</b><small>Version ${HISTORY[0][0]} et historique des changements</small></div>${ic("chev", "chev")}</a><a class="li" href="#/conditions">${ic("scale")}<div><b>Conditions d'utilisation</b></div>${ic("chev", "chev")}</a>
         <button class="li" id="avrow">${ic("user")}<div><b>Profil public</b><small>${me.avatar_public ? `Visible sur vos vidéos publiées : ${esc(me.pseudo || "Témoin")}` : "Anonyme sur vos vidéos publiées"}</small></div>${ic("chev", "chev")}</button>
-        <button class="li" id="out">${ic("logout")}<div><b>Se déconnecter</b></div></button>
+        <button class="li" id="out">${ic("logout")}<div><b>Se déconnecter</b><small>Efface aussi les brouillons locaux sur cet appareil</small></div></button>
+        <button class="li" id="outall">${ic("lock")}<div><b>Déconnecter tous les appareils</b><small>Révoque toutes vos sessions actives</small></div></button>
         <button class="li" id="delacc" style="color:var(--bad)">${ic("trash")}<div><b>Supprimer mon compte</b></div></button>
       </div><div style="height:30px"></div>`);
-    $("#out").onclick = async () => { await api("api/logout", {}); me = null; toast("Déconnecté."); if (TGW && TGW.initData) location.hash = "#/"; else location.replace("login"); };
+    const doOut = async all => {
+      try { await api(all ? "api/account/logout-all" : "api/logout", {}); } catch {}
+      await wipeLocalSensitive();
+      me = null; toast(all ? "Tous les appareils ont été déconnectés." : "Déconnecté.");
+      const w = getTGW();
+      if (w && w.initData) location.hash = "#/"; else location.replace("login");
+    };
+    $("#out").onclick = () => doOut(false);
+    $("#outall").onclick = () => doOut(true);
     const sv = $("#srv"); if (sv) sv.onclick = () => NATIVE.setServer();
     $("#avb").onclick = avatarPick;
     const ar = $("#a2hsrow"); if (ar) ar.onclick = a2hsSheet;
     const mr = $("#mailrow"); if (mr) mr.onclick = emailSheet;
     $("#avrow").onclick = () => sheet(`<h3>Profil public</h3>
       
-      <div class="profedit"><button class="avatar avbtn" id="pph" aria-label="Photo">${avatarGet() ? `<img src="${avatarGet()}" alt="">` : ic("user")}<span class="avedit">${ic("image", "sm")}</span></button>
+      <div class="profedit"><button class="avatar avbtn" id="pph" aria-label="Photo">${avatarGet() ? `<img src="${esc(avatarGet())}" alt="">` : ic("user")}<span class="avedit">${ic("image", "sm")}</span></button>
         <div class="field" style="flex:1;margin:0"><label for="pps">Pseudo</label><input class="input" id="pps" maxlength="24" placeholder="ex. Témoin13" value="${esc(me.pseudo || "")}"></div></div>
       <label class="switch" style="margin:12px 0 4px"><span><b>Montrer mon pseudo et ma photo sur mes vidéos publiées</b></span><input type="checkbox" id="apub" ${me.avatar_public ? "checked" : ""}></label>
       <div class="notice warn" style="margin:6px 0 12px">${ic("alert")}<div>On pourrait vous reconnaître comme l'auteur·rice des vidéos. Face à un risque de représailles, restez anonyme : n'activez pas cette option, ou n'utilisez ni votre vrai nom ni une photo de vous.</div></div>
@@ -2854,24 +2903,30 @@ function usersPanel(us) {
     <p class="help" style="margin:8px 16px 0">${us.length} compte(s). Les adresses email ne sont pas conservées : un compte email se reconnaît à son type et à son n°.</p>
     <div class="list" style="margin-top:10px" id="ulist">${us.map(row).join("") || `<div class="empty" style="padding-top:20px">${ic("user")}<h3>Aucun compte</h3></div>`}</div>`;
 }
+let _adminTok = "";
 async function adminView(t) {
   topBar({title: "Modération", back: true});
-  const qs = u => t ? u + (u.includes("?") ? "&" : "?") + "t=" + encodeURIComponent(t) : u;
+  if (t) { _adminTok = t; try { history.replaceState(null, "", location.pathname + location.search + "#/admin"); } catch {} }
+  const tok = _adminTok, hdr = tok ? {"X-Admin-Token": tok} : null;
+  const aapi = (path, body) => api(path, body, 45000, hdr);
   setView(`<div class="pad"><div class="skel" style="height:120px;margin-top:10px"></div></div>`);
   let d;
-  try { d = await api(qs("api/admin/list")); }
+  try { d = await aapi("api/admin/list"); }
   catch { return setView(`<div class="empty">${ic("lock")}<h3>Réservé à la modération</h3><p>Ce compte n'est pas modérateur.</p></div>`); }
   const S = d.stats, R = d.reports;
   const L = {queue: R.filter(r => r.status === "moderation"), flagged: R.filter(r => r.flags > 0 && r.status !== "moderation"),
     published: R.filter(r => r.status === "published"), rejected: R.filter(r => r.status === "rejected")};
   const TABS = [["queue", "À vérifier"], ["flagged", "Signalées"], ["published", "Publiées"], ["rejected", "Refusées"], ["users", "Comptes"], ["bans", "Bannis"], ["ann", "Annonces"], ["maint", "Maintenance"]];
-  if (adminTab === "bans") { try { L.bans = (await api(qs("api/admin/bans"))).bans; } catch { L.bans = []; } } else L.bans = [];
+  if (adminTab === "bans") { try { L.bans = (await aapi("api/admin/bans")).bans; } catch { L.bans = []; } } else L.bans = [];
   if (adminTab === "ann" || adminTab === "maint") { try { const st = await (await fetch("api/status", {cache: "no-store"})).json(); L.ann = st.announcements; L.maint = st.maintenance; } catch { L.ann = []; L.maint = []; } } else { L.ann = []; L.maint = []; }
   L.users = [];
-  if (adminTab === "users") { try { L.users = (await api(qs("api/admin/overview"))).users; } catch { L.users = []; } }
+  if (adminTab === "users") { try { L.users = (await aapi("api/admin/overview")).users; } catch { L.users = []; } }
   const flaggers = r => r.flaggers && r.flaggers.length && r.status !== "moderation" ? `<div class="flaggers"><small>Signalée par</small>${r.flaggers.map(f => `<div class="fl"><span>Compte n°${f.user_id} · ${esc(FLAGS[f.reason] || f.reason)}</span><button class="btn sm" data-a="ban" data-i="${r.id}" data-u="${f.user_id}">Suspendre le signaleur</button></div>`).join("")}</div>` : "";
   const reasons = r => r.flag_reasons.length ? `<div class="chips" style="margin-top:8px">${[...new Set(r.flag_reasons)].map(k => `<span class="pill bad">${esc(FLAGS[k] || k)} × ${r.flag_reasons.filter(x => x === k).length}</span>`).join("")}</div>` : "";
-  const media = r => r.kind === "video" ? `<video controls controlslist="nodownload noremoteplayback" disablepictureinpicture playsinline preload="metadata" src="${qs("media/" + r.id)}" poster="${qs("thumb/" + r.id)}"></video>` : `<img src="${qs("media/" + r.id)}" alt="">`;
+  const media = r => r.kind === "video"
+    ? (tok ? `<video controls controlslist="nodownload noremoteplayback" disablepictureinpicture playsinline preload="metadata" data-asrc="media/${r.id}" data-aposter="thumb/${r.id}"></video>`
+           : `<video controls controlslist="nodownload noremoteplayback" disablepictureinpicture playsinline preload="metadata" src="media/${r.id}" poster="thumb/${r.id}"></video>`)
+    : (tok ? `<img data-asrc="media/${r.id}" alt="">` : `<img src="media/${r.id}" alt="">`);
   const head = r => `<b>#${r.id} · ${esc(whereTxt(r))}</b>${r.hidden ? ` <span class="pill bad">Masquée</span>` : ""}
       <p style="margin:6px 0 0">${esc(r.text) || "<i>(pas de description)</i>"}</p>
       <p class="help">${esc(INVOLVED[r.involved] || "")} · ${r.tags.map(x => TAGS[x]).join(", ") || "—"} · ${cap(full(r.event_ts))}</p>`;
@@ -2881,7 +2936,7 @@ async function adminView(t) {
   const card = r => `<div class="modcard">${media(r)}<div class="pad">${head(r)}${aiBox(r)}${reasons(r)}${flaggers(r)}
       <div class="modact">${r.status === "moderation" ? btn("approve", r.id, ic("check", "sm") + "Publier", "primary") + btn("reject", r.id, "Refuser", "danger")
         : btn(r.hidden ? "show" : "hide", r.id, r.hidden ? "Remettre en ligne" : "Masquer") + (r.flags ? btn("show", r.id, "Ignorer les signalements") : "") + btn("delete", r.id, "Supprimer", "danger")}${btn("ban", r.id, ic("lock", "sm") + "Suspendre l'auteur")}</div></div></div>`;
-  const line = r => `<div class="li"><img src="${qs("thumb/" + r.id)}" alt=""><div><b>#${r.id} · ${esc(whereTxt(r))}</b><small>${esc(shortDate(r.event_ts))} · ${r.flags ? r.flags + " signalement(s)" : "aucun signalement"}${r.hidden ? " · masquée" : ""}</small>
+  const line = r => `<div class="li">${tok ? `<img data-asrc="thumb/${r.id}" alt="">` : `<img src="thumb/${r.id}" alt="">`}<div><b>#${r.id} · ${esc(whereTxt(r))}</b><small>${esc(shortDate(r.event_ts))} · ${r.flags ? r.flags + " signalement(s)" : "aucun signalement"}${r.hidden ? " · masquée" : ""}</small>
       <div class="modact">${btn(r.hidden ? "show" : "hide", r.id, r.hidden ? "Remettre" : "Masquer")}${btn("delete", r.id, "Supprimer", "danger")}${btn("ban", r.id, "Suspendre")}</div></div></div>`;
   const list = L[adminTab];
   setView(`<div class="astats">
@@ -2909,9 +2964,24 @@ async function adminView(t) {
     : !list.length ? `<div class="empty" style="padding-top:30px">${ic("check")}<h3>${adminTab === "queue" ? "Rien à vérifier" : adminTab === "flagged" ? "Aucun signalement" : "Rien ici"}</h3></div>`
       : adminTab === "queue" || adminTab === "flagged" ? `<div style="margin-top:10px">${list.map(card).join("")}</div>` : `<div class="list" style="margin-top:10px">${list.map(line).join("")}</div>`}
     <div style="height:30px"></div>`);
-  $$("[data-tab]").forEach(b => b.onclick = () => { adminTab = b.dataset.tab; adminView(t); });
+  if (tok) {
+    const blobs = [];
+    cleanup.push(() => blobs.forEach(u => URL.revokeObjectURL(u)));
+    const loadBlob = async (el, attr, prop) => {
+      try {
+        const r = await fetch(el.dataset[attr], {headers: hdr});
+        if (!r.ok) return;
+        const u = URL.createObjectURL(await r.blob());
+        blobs.push(u);
+        el[prop] = u;
+      } catch {}
+    };
+    $$("[data-asrc]").forEach(el => loadBlob(el, "asrc", "src"));
+    $$("[data-aposter]").forEach(el => loadBlob(el, "aposter", "poster"));
+  }
+  $$("[data-tab]").forEach(b => b.onclick = () => { adminTab = b.dataset.tab; adminView(); });
   const uq = $("#uq"); if (uq) uq.oninput = () => { const f = uq.value.trim().toLowerCase(); $$(".urow").forEach(r => { r.hidden = !!f && !r.dataset.q.includes(f); }); };
-  const post = async (path, body, msg) => { try { await api(qs(path), body); toast(msg); } catch (e) { toast(e.message, "bad"); } adminView(t); };
+  const post = async (path, body, msg) => { try { await aapi(path, body); toast(msg); } catch (e) { toast(e.message, "bad"); } adminView(); };
   $$("[data-unban]").forEach(b => b.onclick = () => post("api/admin/unban", {id: +b.dataset.unban}, "Ban levé."));
   $$("[data-annrm]").forEach(b => b.onclick = () => post("api/admin/announce", {remove: +b.dataset.annrm}, "Annonce retirée."));
   $$("[data-mrm]").forEach(b => b.onclick = () => post("api/admin/maintenance", {remove: +b.dataset.mrm}, "Maintenance annulée."));
@@ -2927,13 +2997,13 @@ async function adminView(t) {
   };
   $$("[data-a]").forEach(b => b.onclick = async () => {
     const id = b.dataset.i, a = b.dataset.a;
-    const go = async body => { try { await api(qs(`api/admin/${id}/${a}`), body || {}); toast({approve: "Publiée.", reject: "Refusée.", hide: "Masquée.", show: "C'est fait.", delete: "Supprimée."}[a]); } catch (e) { toast(e.message, "bad"); } refreshMe(); adminView(t); };
-    if (a === "reject") return sheet(`<h3>Refuser #${id}</h3><p class="help" style="margin-bottom:10px">La raison est montrée à l'auteur·rice.</p>
+    const go = async body => { try { await aapi(`api/admin/${id}/${a}`, body || {}); toast({approve: "Publiée.", reject: "Refusée.", hide: "Masquée.", show: "C'est fait.", delete: "Supprimée."}[a]); } catch (e) { toast(e.message, "bad"); } refreshMe(); adminView(); };
+    if (a === "reject") return sheet(`<h3>Refuser #${esc(id)}</h3><p class="help" style="margin-bottom:10px">La raison est montrée à l'auteur·rice.</p>
       <textarea class="input" id="note" maxlength="300">Elle ne montre pas clairement de violences ni d'intervention.</textarea>
       <button class="btn danger block" id="ok" style="margin-top:12px">Refuser</button><button class="btn ghost block" id="no">Annuler</button>`,
       (p, close) => { $("#no", p).onclick = close; $("#ok", p).onclick = () => { const note = $("#note", p).value; close(); go({note}); }; });
     const tgt = b.dataset.u ? {user_id: +b.dataset.u} : {report_id: +id};
-    if (a === "ban") return sheet(`<h3>${b.dataset.u ? `Suspendre le signaleur (compte n°${b.dataset.u})` : `Suspendre l'auteur de #${id}`}</h3><p class="help" style="margin-bottom:8px">La personne verra un écran « Compte suspendu » ou « Appareil bloqué » avec la date de fin et la raison.</p>
+    if (a === "ban") return sheet(`<h3>${b.dataset.u ? `Suspendre le signaleur (compte n°${esc(b.dataset.u)})` : `Suspendre l'auteur de #${esc(id)}`}</h3><p class="help" style="margin-bottom:8px">La personne verra un écran « Compte suspendu » ou « Appareil bloqué » avec la date de fin et la raison.</p>
       <div class="sublabel" style="margin:12px 0 6px">Quoi</div>
       <label class="check"><input type="radio" name="bk" value="user" checked><span><b>Le compte</b> : ne peut plus se connecter</span></label>
       <label class="check"><input type="radio" name="bk" value="device"><span><b>Ses appareils</b> : Témoin ne s'ouvre plus dessus, même avec un autre compte</span></label>
@@ -2947,11 +3017,11 @@ async function adminView(t) {
         $("#no", pn).onclick = close;
         $("#ok", pn).onclick = async () => {
           const kind = $("input[name=bk]:checked", pn).value;
-          try { const j = await api(qs("api/admin/ban"), Object.assign({}, tgt, {kind, hours, reason: $("#br", pn).value})); close(); toast(kind === "device" ? `${j.devices} appareil(s) bloqué(s).` : "Compte suspendu."); adminView(t); }
+          try { const j = await aapi("api/admin/ban", Object.assign({}, tgt, {kind, hours, reason: $("#br", pn).value})); close(); toast(kind === "device" ? `${j.devices} appareil(s) bloqué(s).` : "Compte suspendu."); adminView(); }
           catch (e) { toast(e.message, "bad"); }
         };
       });
-    if (a === "delete") return sheet(`<h3>Supprimer #${id} ?</h3><p class="help">La vidéo, ses copies et ses liens de partage sont effacés du serveur. C'est définitif.</p>
+    if (a === "delete") return sheet(`<h3>Supprimer #${esc(id)} ?</h3><p class="help">La vidéo, ses copies et ses liens de partage sont effacés du serveur. C'est définitif.</p>
       <button class="btn danger block" id="ok" style="margin-top:12px">Supprimer définitivement</button><button class="btn ghost block" id="no">Annuler</button>`,
       (p, close) => { $("#no", p).onclick = close; $("#ok", p).onclick = () => { close(); go(); }; });
     go();
@@ -3270,7 +3340,7 @@ function sessionsView() {
   topBar({title: "Mes sessions", back: true});
   const l = AIS.all();
   setView(`<p class="lede">Vos conversations avec l'assistant. Elles restent sur ce téléphone : rien n'est gardé sur nos serveurs.</p>
-    ${l.length ? `<div class="list">${l.map(x => `<div class="li"><a href="#/assistant/${x.mode}?s=${x.id}" style="display:flex;gap:12px;align-items:center;flex:1;min-width:0">${ic((AIM[x.mode] || AIM.droits).ic)}<div><b style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.title)}</b><small>${esc((AIM[x.mode] || AIM.droits).t.replace(" · IA", ""))} · ${esc(shortDate(x.updated / 1000))} · ${x.messages.length} message${x.messages.length > 1 ? "s" : ""}</small></div></a><button class="iconbtn" data-sdel="${x.id}" aria-label="Supprimer">${ic("trash", "sm")}</button></div>`).join("")}</div>
+    ${l.length ? `<div class="list">${l.map(x => `<div class="li"><a href="#/assistant/${esc(x.mode)}?s=${esc(x.id)}" style="display:flex;gap:12px;align-items:center;flex:1;min-width:0">${ic((AIM[x.mode] || AIM.droits).ic)}<div><b style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.title)}</b><small>${esc((AIM[x.mode] || AIM.droits).t.replace(" · IA", ""))} · ${esc(shortDate(x.updated / 1000))} · ${x.messages.length} message${x.messages.length > 1 ? "s" : ""}</small></div></a><button class="iconbtn" data-sdel="${esc(x.id)}" aria-label="Supprimer">${ic("trash", "sm")}</button></div>`).join("")}</div>
       <div class="pad" style="margin-top:16px"><button class="btn ghost block" id="sall" style="color:var(--bad)">${ic("trash", "sm")}Tout effacer</button></div>`
       : `<div class="empty">${ic("chat")}<h3>Aucune session</h3><p>Posez une question à l'assistant : la conversation apparaîtra ici.</p><a class="btn" href="#/assistant/droits">Poser une question</a></div>`}`);
   $$("[data-sdel]").forEach(b => b.onclick = () => { AIS.del(b.dataset.sdel); sessionsView(); });
@@ -3446,7 +3516,8 @@ function urgenceView() {
 
 function assistantView(mode, autoQ, wantSid) {
   const M = AIM[mode] || AIM.droits; mode = AIM[mode] ? mode : "droits";
-  const sid = aiSid[mode] = wantSid || aiSid[mode] || newSid();
+  const safeSid = (wantSid && /^[a-z0-9]{4,32}$/i.test(wantSid)) ? wantSid : null;
+  const sid = aiSid[mode] = safeSid || aiSid[mode] || newSid();
   const saved = AIS.all().find(x => x.id === sid);
   const hist = aiChats[sid] = aiChats[sid] || (saved ? saved.messages.slice() : []);
   topBar({title: M.t, back: true, actions: `<button class="iconbtn" id="clr" aria-label="Effacer la conversation">${ic("trash")}</button>`});
@@ -3646,7 +3717,8 @@ async function route() {
     else location.hash = "#/";
     maybeTip(p);
   } catch (e) {
-    setView(`<div class="empty">${ic("alert")}<h3>Oups</h3><p>${esc(e.message)}</p><button class="btn" onclick="route()">Réessayer</button></div>`);
+    setView(`<div class="empty">${ic("alert")}<h3>Oups</h3><p>${esc(e.message)}</p><button class="btn" id="errretry">Réessayer</button></div>`);
+    const rb = $("#errretry"); if (rb) rb.onclick = () => route();
   }
 }
 window.addEventListener("hashchange", route);
@@ -3716,7 +3788,7 @@ function bootError(code, info) {
         ${code === "E07" || code === "E08" ? `<button class="btn block" id="belogout">${ic("logout")}Se déconnecter</button>` : ""}
         ${NET_ERR[code] ? `<button class="btn block" id="becont">Continuer</button>${NATIVE ? `<p class="help" style="text-align:center">Sans connexion : filmer, numéros d'urgence et fiches de droits.</p>` : ""}` : NATIVE && canLive() && P.get("signed", false) && !["E07", "E08", "E418"].includes(code) ? `<a class="btn block" href="#/live" id="beoff">${ic("rec")}Filmer quand même</a><p class="help" style="text-align:center">La vidéo reste sur le téléphone et part dès que le serveur répond.</p>` : ""}</div></div>`, {focus: true});
   $("#beretry").onclick = async () => { const b = $("#beretry"); b.disabled = true; b.innerHTML = '<span class="spin"></span>'; await boot(); };
-  const lo = $("#belogout"); if (lo) lo.onclick = async () => { lo.disabled = true; try { await fetch("api/logout", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"}); } catch {} P.set("signed", false); location.hash = "#/"; location.reload(); };
+  const lo = $("#belogout"); if (lo) lo.onclick = async () => { lo.disabled = true; try { await fetch("api/logout", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"}); } catch {} await wipeLocalSensitive(); P.set("signed", false); location.hash = "#/"; location.reload(); };
   const off = $("#beoff"); if (off) off.onclick = () => { bootFailed = false; };
   const cont = $("#becont"); if (cont) cont.onclick = async () => { netDown(code); await route(); netBar(); };
   document.body.classList.add("offmode");
@@ -3746,7 +3818,7 @@ async function pollStatus() {
   const cur = MAINT.now();
   if (cur && me && me.admin != null) {
     const bar0 = $("#annbar");
-    if (bar0) { bar0.innerHTML = `${ic("alert", "sm")}<div><b>Maintenance en cours jusqu'à ${esc(new Date(cur.end * 1000).toLocaleTimeString("fr-FR", {hour: "2-digit", minute: "2-digit"}))}</b><span>Les autres voient l'écran de maintenance. Vous passez car vous êtes modérateur·rice.</span></div><a href="#/admin" onclick="adminTab='maint'" aria-label="Gérer">${ic("chev", "sm")}</a>`; bar0.hidden = false; }
+    if (bar0) { bar0.innerHTML = `${ic("alert", "sm")}<div><b>Maintenance en cours jusqu'à ${esc(new Date(cur.end * 1000).toLocaleTimeString("fr-FR", {hour: "2-digit", minute: "2-digit"}))}</b><span>Les autres voient l'écran de maintenance. Vous passez car vous êtes modérateur·rice.</span></div><a href="#/admin" data-admintab="maint" aria-label="Gérer">${ic("chev", "sm")}</a>`; bar0.hidden = false; }
     return;
   }
   const soon = (st.maintenance || []).find(m => m.start - Date.now() / 1000 < 86400);

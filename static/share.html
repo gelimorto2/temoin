@@ -50,7 +50,7 @@ a{color:var(--acc)}
   </div>
   <p class="small">Quelqu'un qui te fait confiance t'a envoyé ce lien privé. Ne le transfère pas. La personne peut le révoquer à tout moment.</p>
 </main>
-<script>
+<script nonce="__CSP_NONCE__">
 const base = location.pathname.replace(/\/+$/, "");
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -59,10 +59,10 @@ const mmss = s => { s = Math.max(0, Math.round(s || 0)); return `${Math.floor(s 
 let shown = null, timer = null;
 let isImg = false;
 function video(live) {
-  const t = Date.now();
-  $("#vid").innerHTML = isImg ? `<img src="${base}/video?t=${t}" alt="" style="display:block;width:100%;border-radius:14px;margin-top:16px">` : `<video controls playsinline preload="metadata" src="${base}/video?t=${t}"></video>`;
+  const t = Date.now(), b = esc(base);
+  $("#vid").innerHTML = isImg ? `<img src="${b}/video?t=${t}" alt="" style="display:block;width:100%;border-radius:14px;margin-top:16px">` : `<video controls playsinline preload="metadata" src="${b}/video?t=${t}"></video>`;
   $("#acts").innerHTML = (live ? `<button class="btn" id="rl">Voir la suite reçue</button>` : "") +
-    `<a class="btn primary" href="${base}/video?t=${t}" download="temoin-${new Date().toISOString().slice(0, 10)}.${isImg ? "jpg" : "webm"}">Télécharger une copie</a>`;
+    `<a class="btn primary" href="${b}/video?t=${t}" download="temoin-${new Date().toISOString().slice(0, 10)}.${isImg ? "jpg" : "webm"}">Télécharger une copie</a>`;
   const rl = $("#rl"); if (rl) rl.onclick = () => video(true);
 }
 async function tick() {
@@ -79,9 +79,10 @@ async function tick() {
     st.className = "st done"; st.textContent = d.status === "failed" ? "Enregistrement terminé (traitement en échec)" : `Enregistrement terminé${d.received ? " · " + mmss(d.received) : ""}`;
   }
   $("#sub").textContent = "Commencé " + hm(d.started);
-  if (d.lat != null) {
+  const lat = Number(d.lat), lon = Number(d.lon);
+  if (d.lat != null && Number.isFinite(lat) && Number.isFinite(lon)) {
     $("#where").hidden = false;
-    $("#wtxt").innerHTML = `${d.place ? esc(d.place) + "<br>" : ""}<a href="https://www.openstreetmap.org/?mlat=${d.lat}&mlon=${d.lon}#map=18/${d.lat}/${d.lon}" target="_blank" rel="noopener noreferrer">Voir sur la carte</a>`;
+    $("#wtxt").innerHTML = `${d.place ? esc(d.place) + "<br>" : ""}<a href="https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=18/${lat}/${lon}" target="_blank" rel="noopener noreferrer">Voir sur la carte</a>`;
   }
   isImg = !!d.image;
   const state = d.has_video ? (d.live ? "live" : "done") : "none";
