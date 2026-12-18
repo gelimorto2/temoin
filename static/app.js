@@ -825,7 +825,10 @@ async function home() {
   setView(`<div class="pane" id="paneA">${rdvCard()}<div class="hrec">
       <div class="hbtns">
         <div class="hrow">
-          <a class="hb cam big" href="${live ? "#/live" : "#/new"}" aria-label="Filmer"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6.5" width="13" height="11"/><path d="M15.5 11 21.5 7.5v9L15.5 13z"/><circle cx="9" cy="12" r="2.2" fill="currentColor" stroke="none"/></svg><span>Filmer</span></a>
+          <a class="hb cam big" href="${live ? "#/live" : "#/new"}" aria-label="Filmer"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 19a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5 4.75 4.75 0 0 1 17.5 19z"/><rect x="8.3" y="11.7" width="5" height="4" fill="currentColor"/><path d="M13.3 13.1 16 11.9v3.2l-2.7-1.2z" fill="currentColor"/></svg><span>Filmer</span></a>
+        </div>
+        <div class="hrow hshare">
+          <a class="hb wide" href="#/new" aria-label="Ajouter une vidéo déjà filmée"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 15v5h16v-5"/></svg><span>Ajouter une vidéo</span></a>
         </div>
         <div class="hsep" role="separator"></div>
         <div class="hrow sm">
@@ -833,21 +836,18 @@ async function home() {
           <button class="hb" id="hsig" aria-label="Signaler sur la carte">${ic("pin")}<span>Signaler</span></button>
         </div>
         <div class="hrow sm hshare">
-          <a class="hb" href="#/new" aria-label="Ajouter une vidéo déjà filmée"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 15v5h16v-5"/></svg><span>Ajouter</span></a>
           <button class="hb share" id="rdvsh" aria-label="Prévenir mes amis">${ic("share")}<span>Prévenir mes amis</span></button>
+          <a class="hb" href="#/zones" aria-label="Alertes">${ic("bell")}<span>Alertes</span></a>
         </div>
         <div class="hrow sm hshare">
-          <a class="hb" href="#/zones" aria-label="Alertes">${ic("bell")}<span>Alertes</span></a>
           <a class="hb" href="#/outils" aria-label="Police : vos droits et numéros utiles">${ic("scale")}<span>Police ?</span></a>
+          ${!(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) && AUTH.bot ? `<a class="hb tgb" href="https://t.me/${esc(AUTH.bot)}" target="_blank" rel="noopener" aria-label="Ouvrir Témoin dans Telegram"><svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.4 3.6 2.9 10.7c-1.3.5-1.3 1.2-.2 1.5l4.7 1.5 1.8 5.6c.2.6.4.8.9.8.4 0 .6-.2.9-.4l2.3-2.2 4.7 3.5c.9.5 1.5.2 1.7-.8l3.1-14.6c.3-1.3-.5-1.9-1.4-1.5zM8.5 13.2l9.9-6.2c.5-.3.9-.1.5.2l-8.1 7.3-.3 3.4z"/></svg><span>Telegram</span></a>` : ""}
         </div>
       </div>
       ${!live || !me ? `<p>${!live ? "Le direct a besoin de l'appli Témoin. Ici, ajoutez une vidéo déjà filmée."
         : "Filmez maintenant, partez après."}</p>` : ""}
       ${live && !me ? `<a class="warnbox" href="#/login"><b>Non connecté·e</b><span>Sans compte, la vidéo reste sur ce téléphone et n'est pas sauvegardée.</span><u>Se connecter</u></a>` : ""}
       ${me ? `<button class="lnk sm" id="setp">${pr ? "Proche prévenu en un geste : " + esc(pr.name) : "Choisir un proche à prévenir"}</button>` : ""}
-    </div>
-    <div class="list">
-      ${!(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) && AUTH.bot ? `<a class="li" href="https://t.me/${esc(AUTH.bot)}" target="_blank" rel="noopener">${ic("chat")}<div><b>Bot Telegram disponible</b><small>@${esc(AUTH.bot)} : ouvrez Témoin directement dans Telegram</small></div>${ic("chev", "chev")}</a>` : ""}
     </div>
     ${mine.length ? `<button class="vsw" id="vgo" type="button">Vos vidéos ${ic("chev", "vdc")}</button>` : ""}</div>
     ${mine.length ? `<div class="pane" id="paneB" hidden><button class="vsw up" id="vback" type="button">${ic("chev", "vdc")} Filmer</button><div class="subh" id="myvids">Mes vidéos<a href="#/dossiers">Tout voir</a></div><div class="vlist">${mine.map(vidRow).join("")}</div></div>` : ""}`);

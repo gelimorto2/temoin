@@ -1471,3 +1471,9 @@ html,body{overflow:hidden;overscroll-behavior:none;position:fixed;width:100%}
 @media (prefers-reduced-motion:reduce){.pane:not([hidden]){animation:none}}
 .vrow em.cl{display:grid;place-items:center;font-style:normal}.vrow em.cl .ic{width:26px;height:26px}
 .vrow em.cl{color:var(--fg2)}
+
+.hb.big .ic{width:46px;height:46px}
+.hb.tgb{border-color:#2AABEE;color:#2AABEE}
+
+.hb.wide{height:60px;font-size:20px}.hb.wide .ic{width:24px;height:24px}
+.hrow:has(.hb.wide){margin-top:10px}
