@@ -840,8 +840,8 @@ const GOALS = [200, 500, 1000, 2500, 5000];
 function growBanner(n) {
   const goal = GOALS.find(g => (n || 0) < g) || GOALS[GOALS.length - 1], C = 213.63;
   const ring = n == null ? "" : `<div class="gring"><svg viewBox="0 0 80 80" aria-hidden="true"><circle class="rb" cx="40" cy="40" r="34"/><circle class="rf" id="gfill" cx="40" cy="40" r="34" stroke-dasharray="${C}" stroke-dashoffset="${C}" data-off="${(C * (1 - Math.min(n / goal, 1))).toFixed(1)}"/></svg><b>${n}</b></div>`;
-  return `<div class="growban">${ring}<div class="gt"><b>Objectif : ${goal} témoins</b><span>${new Date() < RDV_END ? `Invitez 2 potes qui y vont ${quand()}` : "Plus on est, plus les images sont solides."}</span></div>
-    <button class="hb share inv" id="rdvsh" type="button" aria-label="Inviter ses amis">${ic("share")}<span>Inviter</span></button></div>`;
+  return `<div class="growban">${ring}<div class="gt"><b>Objectif : ${goal} témoins</b><span>On a bossé dur. Petite faveur : invitez 2 potes.</span></div>
+    <button class="hb share inv" id="rdvsh" type="button" aria-label="Inviter ses amis">${ic("heart")}<span>Inviter</span></button></div>`;
 }
 async function home() {
   if (!P.get("onb2", false)) return location.hash = "#/bienvenue";
