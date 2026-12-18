@@ -50,7 +50,24 @@ LIVE_IDLE = float(os.environ.get("WB_LIVE_IDLE", "600"))  # a live with no new c
 LIVE_MAX = 600 * 1024 * 1024
 ENGINE_HOST = os.environ.get("WB_ENGINE_HOST", "")          # user@host of a remote blur engine (empty = run locally)
 ENGINE_JUMP = os.environ.get("WB_ENGINE_JUMP", "tunnel")    # ssh -J jump host ("" for none)
-WORK = queue.Queue()
+class WorkQ(queue.PriorityQueue):
+    """Blur jobs, smallest "prio" first. prio = time queued minus a head start for people who brought others in
+    (REF_STEP seconds per person, at most REF_MAX people): nobody waits more than REF_STEP*REF_MAX longer than in plain order."""
+    def put(self, rid, *a, **k):
+        try:
+            with db() as c:
+                r = c.execute("SELECT prio, queued_at FROM reports WHERE id=?", (rid,)).fetchone()
+            p = (r["prio"] or r["queued_at"]) if r else None
+        except Exception:
+            p = None
+        super().put((p or time.time(), rid), *a, **k)
+
+    def get(self, *a, **k):
+        return super().get(*a, **k)[1]
+
+
+WORK = WorkQ()
+REF_STEP, REF_MAX = 120, 10   # 2 min earlier per person invited, up to 20 min
 _rate = {}
 
 
@@ -111,7 +128,7 @@ def init():
                     "ALTER TABLE reports ADD COLUMN live_cid TEXT", "ALTER TABLE reports ADD COLUMN live_last REAL",
                     "ALTER TABLE reports ADD COLUMN offtopic INTEGER DEFAULT 0", "ALTER TABLE reports ADD COLUMN appeal INTEGER DEFAULT 0", "ALTER TABLE reports ADD COLUMN live_mime TEXT", "ALTER TABLE reports ADD COLUMN mod_note TEXT",
                     "ALTER TABLE reports ADD COLUMN queued_at REAL", "ALTER TABLE reports ADD COLUMN proc_started REAL",
-                    "ALTER TABLE reports ADD COLUMN src_dur REAL",
+                    "ALTER TABLE reports ADD COLUMN src_dur REAL", "ALTER TABLE reports ADD COLUMN prio REAL", "ALTER TABLE users ADD COLUMN invited_by INTEGER",
                     "CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v REAL)",
                     "CREATE TABLE IF NOT EXISTS shares(id INTEGER PRIMARY KEY, report_id INTEGER, token_hash TEXT UNIQUE, created REAL, revoked INTEGER DEFAULT 0)",
                     "ALTER TABLE users ADD COLUMN mfa TEXT", "ALTER TABLE users ADD COLUMN provider TEXT",
@@ -719,10 +736,18 @@ def job_seconds(src_dur):
     return OVERHEAD + meta_get("rate", DEFAULT_RATE) * min(src_dur, 180)
 
 
+def invites(c, uid):
+    """People who made their account with this person's link (/r/<code>)."""
+    return c.execute("SELECT COUNT(*) FROM users WHERE invited_by=?", (uid,)).fetchone()[0] if uid else 0
+
+
 def enqueue(rid):
     dur = probe_duration(UP / f"{rid}.orig")
+    now = time.time()
     with db() as c:
-        c.execute("UPDATE reports SET queued_at=?, src_dur=?, proc_started=NULL WHERE id=?", (time.time(), dur, rid))
+        r = c.execute("SELECT user_id FROM reports WHERE id=?", (rid,)).fetchone()
+        n = invites(c, r["user_id"]) if r else 0
+        c.execute("UPDATE reports SET queued_at=?, prio=?, src_dur=?, proc_started=NULL WHERE id=?", (now, now - REF_STEP * min(n, REF_MAX), dur, rid))
     WORK.put(rid)
 
 
@@ -776,8 +801,9 @@ def eta(c, r):
     now = time.time()
     if r["proc_started"]:
         return max(3, job_seconds(r["src_dur"]) - (now - r["proc_started"])), 0
-    ahead = c.execute("SELECT src_dur, proc_started FROM reports WHERE status='processing' AND id!=? AND queued_at <= ?",
-                      (r["id"], r["queued_at"] or now)).fetchall()
+    mine = (r["prio"] if "prio" in r.keys() else None) or r["queued_at"] or now
+    ahead = c.execute("SELECT src_dur, proc_started FROM reports WHERE status='processing' AND id!=? AND (proc_started IS NOT NULL OR COALESCE(prio, queued_at) <= ?)",
+                      (r["id"], mine)).fetchall()
     left = sum(max(3, job_seconds(a["src_dur"]) - (now - a["proc_started"])) if a["proc_started"] else job_seconds(a["src_dur"]) for a in ahead)
     return left / engines_up() + job_seconds(r["src_dur"]), len(ahead)
 
@@ -1376,11 +1402,25 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Strict-Transport-Security", "max-age=31536000")
         super().end_headers()
 
+    def ref_new(self, uid, c):
+        """A new account opened from someone's /r/<code> link: count it for them (only once, never for oneself)."""
+        try:
+            m = re.search(r"(?:^|;\s*)wb_ref=([0-9A-F]{8})", self.headers.get("Cookie") or "")
+            if not m:
+                return
+            r = c.execute("SELECT id FROM users WHERE friend_code=?", (m.group(1),)).fetchone()   # same connection as the INSERT
+            if r and r["id"] != uid:
+                c.execute("UPDATE users SET invited_by=? WHERE id=? AND invited_by IS NULL", (r["id"], uid))
+        except Exception:
+            traceback.print_exc()
+
     def do_GET(self):
         if self.via_http():
             return self.to_https()
         u = urlparse(self.path)
         q, p = parse_qs(u.query), u.path
+        if re.fullmatch(r"/[rR]/[0-9A-Fa-f]{8}", p):
+            return self.redirect("/", extra=[("Set-Cookie", f"wb_ref={p[3:].upper()}; SameSite=Lax; Path=/; Max-Age=2592000" + ("; Secure" if PUBLIC.startswith("https") else ""))])
         if not self.user() and not self.gate_open(p, q):
             return self.gate_refuse(p)
         if p == "/login":
@@ -1404,6 +1444,8 @@ class H(BaseHTTPRequestHandler):
                     return self.redirect("/login?e=1")
                 uid = u["id"] if u else c.execute("INSERT INTO users(provider,provider_key,totp_ok,created) VALUES('telegram',?,1,?)",
                                                   (sha(f"telegram:{tid}"), time.time())).lastrowid
+                if not u:
+                    self.ref_new(uid, c)
             return self.redirect("/", extra=self.start_session(uid))
         me = self.user() if p.startswith(("/api", "/media", "/thumb", "/original", "/pthumb", "/favatar", "/ravatar")) else None
         if p == "/api/status":   # announcements + scheduled maintenance: the app keeps a copy for offline use
@@ -1425,6 +1467,13 @@ class H(BaseHTTPRequestHandler):
                 un = c.execute("SELECT COUNT(*) FROM notifs WHERE user_id=? AND read=0", (me["id"],)).fetchone()[0]
             who = {"email": me["email"], "provider": me["provider"], "mfa": None if me["provider"] else (me["mfa"] or "totp"),
                    "avatar_public": bool(me["avatar_public"]), "has_avatar": bool(me["avatar_public"]) and (AVATARS / f"{me['id']}.jpg").exists(), "has_login": me["provider"] == "email" or bool(me["alt_key"] and me["pwhash"]), "pseudo": me["pseudo"], "onboarded": bool(me["onboarded"] or me["pseudo"])}
+            with db() as c:   # personal invite link /r/<code> and how many people joined with it
+                code = me["friend_code"]
+                if not code:
+                    code = secrets.token_hex(4).upper()
+                    c.execute("UPDATE users SET friend_code=? WHERE id=?", (code, me["id"]))
+                who["ref"], who["invites"] = code, invites(c, me["id"])
+                who["ref_step"], who["ref_max"] = REF_STEP, REF_MAX
             with db() as c:   # the first 200 accounts: "Témoin fondateur" on their profile (a small thank-you, nothing else)
                 rank = c.execute("SELECT COUNT(*) FROM users WHERE id<=?", (me["id"],)).fetchone()[0]
             if rank <= 200:
@@ -1985,6 +2034,8 @@ class H(BaseHTTPRequestHandler):
                     return self.send(403, {"error": "Accès suspendu.", "ban": b})
                 uid = u["id"] if u else c.execute("INSERT INTO users(provider,provider_key,totp_ok,created) VALUES('telegram',?,1,?)",
                                                   (key, time.time())).lastrowid
+                if not u:
+                    self.ref_new(uid, c)
             return self.send(200, {"ok": True}, extra=self.start_session(uid))
         if p == "/api/account/email":   # add an email + password to this account (same videos on the website), or connect to an existing email account
             me = self.user()
@@ -2035,6 +2086,7 @@ class H(BaseHTTPRequestHandler):
                     salt = os.urandom(16)
                     uid = c.execute("INSERT INTO users(provider,provider_key,salt,pwhash,totp_ok,created) VALUES('email',?,?,?,1,?)",
                                     (key, salt, pw_hash(pw, salt), time.time())).lastrowid
+                    self.ref_new(uid, c)
                 else:
                     good = pw_hash(pw, u["salt"] if u and u["salt"] else _DUMMY_SALT)   # same work whether or not the account exists
                     if not u or not u["pwhash"] or not hmac.compare_digest(good, bytes(u["pwhash"])):

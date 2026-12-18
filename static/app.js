@@ -776,7 +776,7 @@ const dossierCard = r => {
 // "demain" / "aujourd'hui" around the 19th, then a neutral wording
 function quand() { const n = new Date(); return n >= RDV_END ? "à la prochaine manif" : n >= RDV ? "aujourd'hui" : (RDV - n) < 864e5 * 1.6 ? "demain" : "le 19 décembre"; }
 const SHARE_MSG = "Tu vas en manif ? Filme, et garde tes vidéos en sécurité. Prends connaissance de tes droits.\n\nTémoin, c'est simple :\n📹 Tu filmes depuis l'appli. La vidéo part au fur et à mesure, donc elle n'est pas perdue si ton téléphone est cassé ou confisqué.\n🔒 Tes vidéos restent privées. C'est toi qui décides si tu les publies.\n🙈 Si tu publies, les visages sont floutés.\n⚖️ Une checklist des bons réflexes et de tes droits, à lire en 5 minutes.\n\nCe qu'on ne fait pas : on ne garde pas ton adresse email, on ne vend rien, on ne publie rien sans toi.\n\n💻 Code ouvert, vérifie-le : github.com/gelimorto2/temoin\n\n👉 https://temoin.eu, ou sur Telegram : @temoinsbot\n📅 Rejoins-nous le 19 décembre.\n\n🙏 Envoie-le à 2 potes qui y vont. Faites tourner 🥎";
-async function copyMsg(MSG = SHARE_MSG) {
+async function copyMsg(MSG = shareMsg()) {
   try { await copyText(MSG); }
   catch {   // some in-app browsers refuse the clipboard API: old-style copy
     const t = document.createElement("textarea"); t.value = MSG; t.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(t);
@@ -785,7 +785,29 @@ async function copyMsg(MSG = SHARE_MSG) {
   toast("Message copié : collez-le dans Instagram, Signal, Snapchat…");
 }
 // Inside Telegram the system share menu does not exist: offer every app ourselves
-async function shareTemoin(MSG = SHARE_MSG) {
+// personal link: people who sign up with it count for you (rank, and your videos are blurred sooner)
+const myLink = () => me && me.ref ? `https://temoin.eu/r/${me.ref}` : "https://temoin.eu";
+const shareMsg = () => SHARE_MSG.replace("👉 https://temoin.eu", "👉 " + myLink());
+const RANKS = [[0, "Témoin"], [1, "Relais"], [3, "Porte-voix"], [5, "Éclaireur·se"], [10, "Ambassadeur·rice"]];
+const rankOf = n => { let r = RANKS[0], nx = null; for (const x of RANKS) { if (n >= x[0]) r = x; else { nx = x; break; } } return {name: r[1], next: nx}; };
+let _qrLib;
+function qrLib() { return _qrLib || (_qrLib = new Promise((ok, no) => { const sc = document.createElement("script"); sc.src = "qrcode.min.js"; sc.onload = () => ok(window.qrcode); sc.onerror = no; document.head.appendChild(sc); })); }
+async function qrInto(img, url) { try { const Q = await qrLib(), q = Q(0, "M"); q.addData(url); q.make(); img.src = q.createDataURL(8, 0); } catch {} }
+function inviteInfo() {
+  const n = (me && me.invites) || 0, rk = rankOf(n), step = Math.round(((me && me.ref_step) || 120) / 60), mx = (me && me.ref_max) || 10;
+  sheet(`<h3>${ic("heart")} Vos invitations</h3>
+    <div class="rkme"><span class="rkname">${esc(rk.name)}</span><span><b>${n}</b> personne${n > 1 ? "s" : ""} inscrite${n > 1 ? "s" : ""} avec votre lien</span></div>
+    ${rk.next ? `<p class="help" style="margin:8px 0 0">Encore <b>${rk.next[0] - n}</b> pour devenir <b>${esc(rk.next[1])}</b>.</p>` : ""}
+    <div class="rkperk">${ic("spark")}<span><b>Vos vidéos passent avant.</b> Chaque personne inscrite avec votre lien fait passer vos vidéos <b>${step} min plus tôt</b> dans la file de floutage, jusqu'à ${step * mx} min. Vous en êtes à <b>${step * Math.min(n, mx)} min</b>.</span></div>
+    <ol class="rklist">${RANKS.map(([k, t]) => `<li class="${t === rk.name ? "on" : n >= k ? "done" : ""}"><b>${esc(t)}</b><span>${k ? k + " invité" + (k > 1 ? "s" : "") : "Au départ"}</span></li>`).join("")}</ol>
+    <p class="help" style="margin:10px 0 4px">Votre lien perso :</p>
+    <div class="rklink"><code>${esc(myLink().replace("https://", ""))}</code><button class="btn" id="rkcp">${ic("copy", "sm")}Copier</button></div>
+    <p class="help" style="margin:8px 0 0">Seules comptent les personnes qui créent leur compte avec ce lien. On garde juste le nombre, jamais qui.</p>
+    <button class="btn primary block" id="rkgo" style="margin-top:14px">${ic("heart", "sm")}Inviter</button>`,
+    (pn, close) => { $("#rkcp", pn).onclick = async () => { try { await copyText(myLink()); toast("Lien copié."); } catch {} };
+      $("#rkgo", pn).onclick = () => { close(); setTimeout(qrSheet, 250); }; });
+}
+async function shareTemoin(MSG = shareMsg()) {
   const W = window.Telegram && window.Telegram.WebApp, inTG = !!(W && W.initData);
   if (!inTG) {
     try { if (navigator.share) return await navigator.share({text: MSG}); } catch (e) { if (e && e.name === "AbortError") return; }
@@ -819,12 +841,15 @@ function inviteOnce(key, title, text, msg, label = "Inviter 2 potes") {
 }
 function qrSheet() {
   sheet(`<h3>${ic("share")} Invite 2 potes qui y vont</h3><p class="help" style="margin:4px 0 12px">À côté de vous ? Montrez ce code : leur appareil photo ouvre temoin.eu.</p>
-    <button class="qrbig" id="qrfull" aria-label="Agrandir le QR code"><img src="qr-temoin.svg" alt="QR code vers temoin.eu"></button>
-    <p style="text-align:center;font-family:var(--hd);font-size:22px;font-weight:700;margin:10px 0 2px">TEMOIN.EU</p>
+    <button class="qrbig" id="qrfull" aria-label="Agrandir le QR code"><img id="qrimg" src="qr-temoin.svg" alt="QR code vers votre lien Témoin"></button>
+    <p style="text-align:center;font-family:var(--hd);font-size:22px;font-weight:700;margin:10px 0 2px">${esc(myLink().replace("https://", ""))}</p>
+    ${me ? `<button class="rkline" id="qrinfo">${ic("spark", "sm")}<span>Vos vidéos passent avant : ${(me.invites || 0)} invité${(me.invites || 0) > 1 ? "s" : ""} · ${esc(rankOf(me.invites || 0).name)}</span>${ic("chev", "sm")}</button>` : ""}
     <button class="btn primary block" id="qrsh" style="margin-top:10px">${ic("send", "sm")}Envoyer le lien</button>`,
     (pn, close) => { $("#qrsh", pn).onclick = () => { close(); shareTemoin(); };
+      if (me && me.ref) qrInto($("#qrimg", pn), myLink());
+      const qi = $("#qrinfo", pn); if (qi) qi.onclick = () => { close(); setTimeout(inviteInfo, 250); };
       $("#qrfull", pn).onclick = () => {   // full screen, white, brighter to scan
-        const f = document.createElement("div"); f.className = "qrfs"; f.innerHTML = `<img src="qr-temoin.svg" alt="QR code vers temoin.eu"><b>TEMOIN.EU</b><small>Touchez pour fermer</small>`;
+        const f = document.createElement("div"); f.className = "qrfs"; f.innerHTML = `<img src="${esc($("#qrimg", pn).src)}" alt="QR code vers votre lien Témoin"><b>${esc(myLink().replace("https://", ""))}</b><small>Touchez pour fermer</small>`;
         f.onclick = () => f.remove(); document.body.appendChild(f); }; });
 }
 document.addEventListener("click", e => { if (e.target.closest && e.target.closest("#qrrow")) qrSheet(); });
@@ -841,7 +866,7 @@ function growBanner(n) {
   const goal = GOALS.find(g => (n || 0) < g) || GOALS[GOALS.length - 1], C = 213.63;
   const ring = n == null ? "" : `<div class="gring"><svg viewBox="0 0 80 80" aria-hidden="true"><circle class="rb" cx="40" cy="40" r="34"/><circle class="rf" id="gfill" cx="40" cy="40" r="34" stroke-dasharray="${C}" stroke-dashoffset="${C}" data-off="${(C * (1 - Math.min(n / goal, 1))).toFixed(1)}"/></svg><b>${n}</b></div>`;
   return `<div class="growban">${ring}<div class="gt"><b>Objectif : ${goal} témoins</b><span>On a bossé dur. Petite faveur : invitez 2 potes.</span></div>
-    <button class="hb share inv" id="rdvsh" type="button" aria-label="Inviter ses amis">${ic("heart")}<span>Inviter</span></button></div>`;
+    <div class="ginv"><button class="hb share inv" id="rdvsh" type="button" aria-label="Inviter ses amis">${ic("heart")}<span>Inviter</span></button>${me ? `<button class="ginfo" id="ginfo" type="button" aria-label="Vos invitations, votre rang et vos avantages">i</button>` : ""}</div></div>`;
 }
 async function home() {
   if (!P.get("onb2", false)) return location.hash = "#/bienvenue";
@@ -943,6 +968,7 @@ async function home() {
   };
   if (window.__go === "signaler") { window.__go = ""; setTimeout(() => $("#hsig") && $("#hsig").click(), 400); }
   const rs = $("#rdvsh"); if (rs) rs.onclick = () => qrSheet();
+  const gi = $("#ginfo"); if (gi) gi.onclick = () => inviteInfo();
   if ($("#rdvt")) {
     const rt = setInterval(() => { const e = $("#rdvt"); if (!e) return clearInterval(rt); e.textContent = rdvText(); }, 30000);
     cleanup.push(() => clearInterval(rt));
@@ -2355,10 +2381,12 @@ function processing(id, d, demo) {
         <div class="pstep ${st(0)}"><div class="pdot">${dot(0)}</div><div style="flex:1;min-width:0"><b>Envoi de la vidéo</b><small id="s0"></small>${stage === 0 && !fail ? '<div class="pbar"><i id="b0"></i></div>' : ""}</div></div>
         <div class="pstep ${st(1)}"><div class="pdot">${dot(1)}</div><div style="flex:1;min-width:0"><b>Floutage des visages</b><small id="s1"></small>${stage === 1 && !fail ? '<div class="pbar"><i id="b1"></i></div>' : ""}</div></div>
         <div class="pstep ${st(3)}"><div class="pdot">${dot(3)}</div><div><b>Dossier privé prêt</b><small>Privé</small></div></div>
+        ${!fail && stage === 1 && me ? `<button class="faster" id="pfast">${ic("heart")}<span><b>Marre d'attendre ?</b><small>Chaque pote inscrit avec votre lien fait passer vos vidéos ${Math.round((me.ref_step || 120) / 60)} min plus tôt. Vous : ${me.invites || 0} invité${(me.invites || 0) > 1 ? "s" : ""}.</small></span>${ic("chev", "sm")}</button>` : ""}
         ${fail ? `<a class="btn primary block" href="#/report/${id}" style="margin-top:8px">Voir le signalement</a>`
           : stage >= 3 ? `<button class="btn primary block" id="pcont">${ic("check")}Continuer</button>`
           : `<button class="btn block" id="hide">Masquer</button>`}</div>`;
       const h = $("#hide"); if (h) h.onclick = goBack;
+      const pf = $("#pfast"); if (pf) pf.onclick = () => inviteInfo();
       const pc = $("#pcont"); if (pc) pc.onclick = () => { jobs.delete(id); jobEmit(); startQuiz(id); };
     }
     const s0 = $("#s0"), s1 = $("#s1"), b0 = $("#b0"), b1 = $("#b1");
@@ -2659,7 +2687,7 @@ const RFX_KEEP = [
 ];
 const RFX_MSG = () => `Les bons réflexes pour la manif ${quand() === "à la prochaine manif" ? "" : quand() + " "}:\n\n` +
   RFX.map(([h, its]) => `${h.toUpperCase()}\n` + its.map(([, t, x]) => `✔️ ${t} : ${x}`).join("\n")).join("\n\n") +
-  "\n\n📞 Legal team : 07 53 05 25 30 · Urgence : 112\n\nLa checklist complète, et tes vidéos à l'abri : https://temoin.eu\nEnvoie-la à ceux qui y vont 🥎";
+  "\n\n📞 Legal team : 07 53 05 25 30 · Urgence : 112\n\nLa checklist complète, et tes vidéos à l'abri : " + myLink() + "\nEnvoie-la à ceux qui y vont 🥎";
 function reflexesView(then = "#/", first = false) {
   topBar({title: "Les bons réflexes"});
   const ck = P.get("rfx", {}), total = RFX.reduce((n, [, its]) => n + its.length, 0);
