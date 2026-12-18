@@ -854,7 +854,7 @@ async function home() {
           <a class="hb cam big" href="${live ? "#/live" : "#/new"}" aria-label="Filmer"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 19a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5 4.75 4.75 0 0 1 17.5 19z"/><rect x="8.3" y="11.7" width="5" height="4" fill="currentColor"/><path d="M13.3 13.1 16 11.9v3.2l-2.7-1.2z" fill="currentColor"/></svg><span>Filmer</span></a>
         </div>
         <div class="hrow hshare">
-          <a class="hb wide" href="#/new" aria-label="Ajouter une vidéo déjà filmée"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 15v5h16v-5"/></svg><span>Ajouter une vidéo</span></a>
+          <label class="hb wide" for="hfile" id="hadd" aria-label="Ajouter une vidéo déjà filmée"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 15v5h16v-5"/></svg><span>Ajouter une vidéo</span><input type="file" id="hfile" accept="video/*,image/*" class="sr"></label>
         </div>
         <div class="hsep" role="separator"></div>
         <div class="hrow sm">
@@ -875,7 +875,16 @@ async function home() {
         : "Filmez maintenant, partez après."}</p>` : ""}
       ${live && !me ? `<a class="warnbox" href="#/login"><b>Non connecté·e</b><span>Sans compte, la vidéo reste sur ce téléphone et n'est pas sauvegardée.</span><u>Se connecter</u></a>` : ""}
     </div></div>
-    ${mine.length ? `<div class="pane" id="paneB" hidden><button class="vsw up" id="vback" type="button">${ic("chev", "vdc")} Filmer</button><div class="myvh"><h2>Mes vidéos</h2><span>${allv.length} à l'abri${allv.filter(r => r.status === "published").length ? ` · ${allv.filter(r => r.status === "published").length} publique${allv.filter(r => r.status === "published").length > 1 ? "s" : ""}` : ""}</span></div>${storLine(stor)}<div class="myvg">${mine.map(vidCard).join("")}</div></div>` : ""}`);
+    ${mine.length ? `<div class="pane" id="paneB" hidden><button class="vsw up" id="vback" type="button">${ic("chev", "vdc")} Filmer</button><div class="myvh"><h2>Mes vidéos</h2><span>${allv.length} à l'abri${allv.filter(r => r.status === "published").length ? ` · ${allv.filter(r => r.status === "published").length} publique${allv.filter(r => r.status === "published").length > 1 ? "s" : ""}` : ""}</span></div>${storLine(stor)}<div class="myvbar"><div class="myvmode" id="myvmode" role="group" aria-label="Affichage des vidéos"><button type="button" data-vm="grid">${ic("layers", "sm")}Grille</button><button type="button" data-vm="list">${ic("doc", "sm")}Liste</button></div><span class="myvn">${mine.length} vidéo${mine.length > 1 ? "s" : ""}</span></div><div id="myv"></div></div>` : ""}`);
+  const paintMy = () => {   // grid (big thumbnails) or list (one row per video), remembered
+    const box = $("#myv"); if (!box) return;
+    const m = P.get("myvmode", "grid") === "list" ? "list" : "grid";
+    box.className = m === "list" ? "vlist myvl" : "myvg";
+    box.innerHTML = mine.map(m === "list" ? vidRow : vidCard).join("");
+    $$("#myvmode [data-vm]").forEach(b => { b.classList.toggle("on", b.dataset.vm === m); b.setAttribute("aria-pressed", b.dataset.vm === m); });
+  };
+  $$("#myvmode [data-vm]").forEach(b => b.onclick = () => { P.set("myvmode", b.dataset.vm); buzz(); paintMy(); });
+  paintMy();
   if (mine.length) {
     const A = $("#paneA"), B = $("#paneB");
     let busy = false;
@@ -908,6 +917,22 @@ async function home() {
   { const gf = $("#gfill"); if (gf) setTimeout(() => { gf.style.strokeDashoffset = gf.dataset.off; }, 250); }
   if (me) api("api/friends").then(fr => { const k = fr.friends.filter(x => x.incoming).length, b = $("#hamis span"); if (b && k) b.textContent = "Amis · " + k; }).catch(() => {});
   $("#hsig").onclick = () => openSignal(() => { location.hash = "#/map"; });
+  const hf = $("#hfile");
+  if (hf) hf.onchange = async e => {
+    const f = e.target.files[0]; hf.value = "";
+    if (!f) return;
+    if (!me) return (location.hash = "#/new");
+    if (f.size > 150 * 1024 * 1024) return toast("Fichier trop lourd (150 Mo max).", "bad");
+    const add = $("#hadd"); if (add) { add.classList.add("busy"); $("span", add).textContent = "Envoi…"; }
+    const d = {file: f, url: null, dur: null};
+    if (f.type.startsWith("video")) d.dur = await new Promise(res => {   // the length, read from the file itself (2.5 s at most)
+      const v = document.createElement("video"), u = URL.createObjectURL(f);
+      const fin = x => { clearTimeout(tm); URL.revokeObjectURL(u); res(x); }, tm = setTimeout(() => fin(null), 2500);
+      v.preload = "metadata"; v.src = u;
+      v.onloadedmetadata = () => fin(isFinite(v.duration) ? v.duration : null); v.onerror = () => fin(null);
+    });
+    quickSend(d, f);
+  };
   if (window.__go === "signaler") { window.__go = ""; setTimeout(() => $("#hsig") && $("#hsig").click(), 400); }
   const rs = $("#rdvsh"); if (rs) rs.onclick = () => shareTemoin();
   if ($("#rdvt")) {
@@ -1559,6 +1584,7 @@ function liveView() {
     <button class="lvsos" id="lvsos" aria-label="Signaler sur la carte">${ic("pin")}<span><b>SIGNALER</b></span></button>
     <div class="lvbot"><button class="lvzoom" id="lvz">1×</button>
       <div class="lvinfo${me || P.get("signed", false) ? "" : " warn"}" id="lvi">${me || P.get("signed", false) ? CLOUD_UP("lg") : ic("lock", "sm") + " Non connecté·e : la vidéo reste sur ce téléphone"}</div>
+      <div class="lvmode" id="lvmode" role="group" aria-label="Photo ou vidéo"><button type="button" data-m="photo">Photo</button><button type="button" data-m="video">Vidéo</button></div>
       <div class="lvctl"><button class="lvside" id="lvdual" aria-label="Deux caméras en même temps">${ic("pip")}</button>
         <button class="recbtn" id="rec" aria-label="Démarrer le live"><i></i></button>
         <button class="lvside" id="lvflip" aria-label="Changer de caméra">${ic("flip")}</button></div>
@@ -1663,6 +1689,7 @@ function liveView() {
     if (NATIVE && NATIVE.keepScreenOn) NATIVE.keepScreenOn(true);
     if (NOTIF) { liveNotif = true; try { NATIVE.jobNotify("live", "Témoin filme", "La vidéo part sur le serveur pendant que vous filmez", -1, "#/live"); } catch {} }
     $("#rec").classList.add("on"); $("#rec").setAttribute("aria-label", "Arrêter le live");
+    const lm = $("#lvmode"); if (lm) lm.hidden = true;   // no photo/video choice while filming
     st(me && !netCode ? "● En direct" : "● Sur le téléphone", me && !netCode ? "rec" : "acc"); livePump(cid);
   };
   // one tap: the SMS to the trusted person, ready with the position and the live link (works without internet)
@@ -1731,7 +1758,35 @@ function liveView() {
     const b = $("#rec"); if (b) { b.classList.remove("on"); b.disabled = true; }
     const ie = $("#lvi"); if (ie) { ie.classList.remove("warn"); ie.innerHTML = CLOUD_UP("lg"); }
   };
-  $("#rec").onclick = () => rec ? stop() : start();
+  // ---- photo mode: the shutter takes a still from the live preview (zoom included) and sends it like a picked photo
+  let mode = P.get("lvmode", "video") === "photo" ? "photo" : "video", shooting = false;
+  const paintMode = () => {
+    $$("#lvmode [data-m]").forEach(b => b.classList.toggle("on", b.dataset.m === mode));
+    const r = $("#rec"); if (!r) return;
+    r.classList.toggle("photo", mode === "photo");
+    r.setAttribute("aria-label", mode === "photo" ? "Prendre la photo" : "Démarrer le live");
+    if (!rec) st(mode === "photo" ? "Photo" : "Prêt");
+  };
+  $$("#lvmode [data-m]").forEach(b => b.onclick = () => { if (rec) return; mode = b.dataset.m; P.set("lvmode", mode); buzz(); paintMode(); });
+  paintMode();
+  const takePhoto = async () => {
+    if (shooting) return;
+    if (!cam || !lv.videoWidth) return toast("La caméra n'est pas prête.", "bad");
+    shooting = true;
+    try {
+      const vw = lv.videoWidth, vh = lv.videoHeight, z = hw ? 1 : zoom, sw = vw / z, sh = vh / z;
+      const c = document.createElement("canvas"); c.width = Math.round(sw); c.height = Math.round(sh);
+      c.getContext("2d").drawImage(lv, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, c.width, c.height);
+      const blob = await new Promise(ok => c.toBlob(ok, "image/jpeg", 0.92));
+      if (!blob) throw new Error("capture");
+      const box = $("#lvbox"); if (box) { box.classList.add("flash"); setTimeout(() => box.classList.remove("flash"), 180); }
+      buzz(true);
+      const file = new File([blob], `photo-${Date.now()}.jpg`, {type: "image/jpeg", lastModified: Date.now()});
+      if (!me) { toast("Connectez-vous pour envoyer la photo.", "bad"); shooting = false; return; }
+      quickSend({file, url: null, dur: null}, file);   // goes to the processing page; the camera is released when the page changes
+    } catch { shooting = false; toast("Photo impossible. Réessayez.", "bad"); }
+  };
+  $("#rec").onclick = () => mode === "photo" && !rec ? takePhoto() : rec ? stop() : start();
   // the cross: during a live it stops and saves (never loses what was filmed); otherwise it just leaves
   $("[data-close]", top_).onclick = () => rec ? stop() : goBack();
   // front / back. With two cameras on, just swap which one is big.
