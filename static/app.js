@@ -361,7 +361,7 @@ function feedTop() {
     app.classList.add("feedbar");
     return;
   }
-  setTop(`<div class="modeseg ${feedMode === "list" ? "m2" : ""}" role="group" aria-label="Affichage"><button data-mode="reels" aria-pressed="${feedMode === "reels"}">Défiler</button><button data-mode="list" aria-pressed="${feedMode === "list"}">Liste</button></div><a class="iconbtn" href="#/search" aria-label="Rechercher">${ic("search")}</a><a class="iconbtn ib" href="#/inbox" id="msgbtn" aria-label="Alertes, messages et amis">${ic("bell")}<i class="badge" id="frbadge" ${me && unread ? "" : "hidden"}>${unread > 9 ? "9+" : unread || ""}</i></a>`);
+  setTop(`<div class="modeseg ${feedMode === "list" ? "m2" : ""}" role="group" aria-label="Affichage"><button data-mode="reels" aria-pressed="${feedMode === "reels"}">Défiler</button><button data-mode="list" aria-pressed="${feedMode === "list"}">Liste</button></div><a class="iconbtn" href="#/search" aria-label="Rechercher">${ic("search")}</a>`);
   $$("[data-mode]", top_).forEach(b => b.onclick = () => { if (feedMode === b.dataset.mode) return; feedMode = b.dataset.mode; P.set("feedmode", feedMode); feedView(); });
 }
 async function feedView() {
@@ -516,7 +516,7 @@ async function reelsView() {
       </div>
       ${r.kind === "video" ? `<button class="rl-sound" data-sound aria-label="${reelsSound ? "Couper le son" : "Activer le son"}">${ic(reelsSound ? "sound" : "soundoff", "sm")}</button>` : ""}
       <button class="rl-info" data-details aria-label="Détails de la vidéo">
-        <b class="rl-title">${esc(whereTxt(r))}</b>
+        <b class="rl-title">${esc(whereTxt(r))}</b>${r.similar ? `<span class="rl-pill">${ic("layers", "sm")}${r.similar + 1} angles</span>` : ""}
         <span class="rl-line">${viol ? `<em class="rl-viol">Violences</em> · ` : ""}${r.author ? esc(r.author) : "Anonyme"} · ${esc(ago(r.event_ts))}${km0 != null ? " · " + fmtDist(km0) : ""}</span>
         ${r.text ? `<span class="rl-text">${esc(r.text)}</span>` : ""}
       </button>
@@ -529,6 +529,7 @@ async function reelsView() {
   app.classList.add("immersive");
   $("#again").onclick = again;
   friendsLive(".reels");
+  if (list.length > 1 && !P.get("swiped", false)) $$(".reel")[0].insertAdjacentHTML("beforeend", `<div class="rl-hint">${ic("chev")}<span>Glissez vers le haut</span></div>`);
   const scroller = $("#rls"), slides = $$(".reel", scroller);
   let cur = -1, viewT = null, mm = null, dot = null, since = 0, held = false;
   const vid = n => slides[n] && $("video", slides[n]);
@@ -557,6 +558,7 @@ async function reelsView() {
     // the one you scrolled past counts as watched (after 1.5 s); the one on screen when you leave the feed does not
     if (cur >= 0 && list[cur] && Date.now() - since > 1500) markSeen(list[cur].id);
     cur = n; since = Date.now(); held = false;
+    if (n > 0 && !P.get("swiped", false)) { P.set("swiped", true); $$(".rl-hint").forEach(h => h.classList.add("bye")); }
     reelsAt = list[n] ? list[n].id : null;
     // only the video on screen and its two neighbours stay loaded
     slides.forEach((sl, k) => {
@@ -696,8 +698,8 @@ const shortDate = ts => {
 };
 function storLine(s) {
   if (!s || !s.limit) return "";
-  const gb = x => (x / 2 ** 30).toFixed(x >= 2 ** 30 ? 1 : 2).replace(".", ","), pct = Math.min(100, s.used / s.limit * 100);
-  return `<div class="storv${pct >= 90 ? " full" : ""}"><div><b>Stockage</b><span>${gb(s.used)} / ${gb(s.limit)} Go</span></div><div class="sbar"><i style="width:${pct.toFixed(1)}%"></i></div><small>Seules les vidéos non publiées comptent.</small></div>`;
+  const sz = x => x >= 2 ** 30 ? (x / 2 ** 30).toFixed(1).replace(".", ",") + " Go" : x >= 2 ** 20 ? Math.round(x / 2 ** 20) + " Mo" : x > 0 ? "< 1 Mo" : "0 Mo", pct = Math.min(100, s.used / s.limit * 100);
+  return `<div class="storv${pct >= 90 ? " full" : ""}"><div><b>Stockage</b><span>${sz(s.used)} sur ${sz(s.limit)}</span></div><div class="sbar"><i style="width:${s.used ? Math.max(pct, 1.5).toFixed(1) : 0}%"></i></div><small>Seules les vidéos non publiées comptent.</small></div>`;
 }
 const vidCard = r => {
   const st = STATUS[r.status] || [r.status, ""], thumb = ["review", "published", "moderation", "rejected"].includes(r.status);
@@ -838,7 +840,7 @@ function growBanner(n) {
 }
 async function home() {
   if (!P.get("onb2", false)) return location.hash = "#/bienvenue";
-  setTop(`<h1>Filmer</h1><a class="iconbtn ghtop" href="https://github.com/gelimorto2/temoin" target="_blank" rel="noopener" aria-label="Code ouvert sur GitHub" title="Code ouvert : vérifie-le sur GitHub"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 0-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2 0-.4-.5-1.6.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/></svg></a>`);
+  setTop(`<h1>Filmer</h1>${me ? `<a class="iconbtn ib hbell" href="#/inbox" aria-label="Alertes et messages">${ic("bell")}<i class="badge" data-badge ${unread ? "" : "hidden"}>${unread > 9 ? "9+" : unread || ""}</i></a>` : ""}<a class="iconbtn ghtop" href="https://github.com/gelimorto2/temoin" target="_blank" rel="noopener" aria-label="Code ouvert sur GitHub" title="Code ouvert : vérifie-le sur GitHub"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 0-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2 0-.4-.5-1.6.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/></svg></a>`);
   const live = canLive(), pr = P.get("proche", null);
   let mine = [];
   let allv = [], stor = null;
@@ -872,7 +874,7 @@ async function home() {
         : "Filmez maintenant, partez après."}</p>` : ""}
       ${live && !me ? `<a class="warnbox" href="#/login"><b>Non connecté·e</b><span>Sans compte, la vidéo reste sur ce téléphone et n'est pas sauvegardée.</span><u>Se connecter</u></a>` : ""}
     </div></div>
-    ${mine.length ? `<div class="pane" id="paneB" hidden><button class="vsw up" id="vback" type="button">${ic("chev", "vdc")} Filmer</button><div class="myvh"><h2>Mes vidéos</h2><span>${allv.length} à l'abri${allv.filter(r => r.status === "published").length ? ` · ${allv.filter(r => r.status === "published").length} publique${allv.filter(r => r.status === "published").length > 1 ? "s" : ""}` : ""}</span></div><div class="myvg">${mine.map(vidCard).join("")}</div>${storLine(stor)}</div>` : ""}`);
+    ${mine.length ? `<div class="pane" id="paneB" hidden><button class="vsw up" id="vback" type="button">${ic("chev", "vdc")} Filmer</button><div class="myvh"><h2>Mes vidéos</h2><span>${allv.length} à l'abri${allv.filter(r => r.status === "published").length ? ` · ${allv.filter(r => r.status === "published").length} publique${allv.filter(r => r.status === "published").length > 1 ? "s" : ""}` : ""}</span></div>${storLine(stor)}<div class="myvg">${mine.map(vidCard).join("")}</div></div>` : ""}`);
   if (mine.length) {
     const A = $("#paneA"), B = $("#paneB");
     let busy = false;
@@ -2861,45 +2863,67 @@ function searchQS() {
   if (S.tags.length) p.set("tags", S.tags.join(","));
   return p.toString();
 }
+const PERIODS = [["all", "Quand ?"], ["24h", "24 h"], ["7d", "7 jours"], ["30d", "30 jours"], ["custom", "Dates…"]];
+const resCard = r => `<a class="vc" href="#/report/${r.id}"><div class="vct"><img src="thumb/${r.id}" alt="" loading="lazy">${r.violence !== false ? `<span class="vcs bad">Violences</span>` : ""}${r.duration ? `<span class="vcd">${mmss(r.duration)}</span>` : ""}</div>
+  <div class="vcm"><b>${esc(whereTxt(r))}</b><small>${esc(ago(r.event_ts))}${r.likes ? ` · ${ic("heart", "sm")} ${fmtN(r.likes)}` : ""}</small></div></a>`;
 function searchView() {
-  const S = search;
+  const S = search, nf = (S.involved ? 1 : 0) + S.tags.length;
+  const active = S.q.trim() || S.near || S.period !== "all" || nf;
+  const plab = S.period === "custom" ? (S.from || S.to ? [S.from, S.to].filter(Boolean).map(d => d.slice(8, 10) + "/" + d.slice(5, 7)).join(" → ") : "Dates…") : PERIODS.find(p => p[0] === S.period)[1];
   topBar({title: "Recherche", back: true});
-  setView(`<div class="pad" style="padding-top:4px">
-    <div class="inwrap"><span class="sicon">${ic("search")}</span><input class="input" id="sq" type="search" placeholder="Mot-clé : lieu, description…" value="${esc(S.q)}" style="padding-left:44px"></div>
-    <div class="field"><span class="lbl">Ville</span><div class="row2"><input class="input" id="scity" list="citylist" placeholder="Toute la France" value="${esc(S.city)}" autocomplete="off"><button class="btn icon" id="sme" aria-label="Près de moi">${ic("locate")}</button></div>
-      <div class="chips" ${S.near ? "" : "hidden"} style="margin-top:10px">${[5, 20, 50].map(k => `<button class="chip ${S.radius === k ? "on" : ""}" data-r="${k}">${k} km</button>`).join("")}</div></div>
-    <div class="field"><span class="lbl">Période</span><div class="chips">${[["all", "Tout"], ["24h", "24 h"], ["7d", "7 jours"], ["30d", "30 jours"], ["custom", "Dates…"]].map(([k, l]) => `<button class="chip ${S.period === k ? "on" : ""}" data-p="${k}">${l}</button>`).join("")}</div>
-      <div class="row2" ${S.period === "custom" ? "" : "hidden"} style="margin-top:10px"><input class="input" type="date" id="sfrom" value="${S.from}" aria-label="Du"><input class="input" type="date" id="sto" value="${S.to}" aria-label="Au"></div></div>
-    <details class="acc" style="margin-top:12px" ${S.involved || S.tags.length ? "open" : ""}><summary>${ic("shield")}Forces et type d'intervention${S.involved || S.tags.length ? ` <span class="pill acc">${(S.involved ? 1 : 0) + S.tags.length}</span>` : ""}${ic("chev", "chev")}</summary>
-      <div class="chips" style="margin-bottom:12px">${Object.entries(INVOLVED).filter(([k]) => k !== "inconnu").map(([k, v]) => `<button class="chip ${S.involved === k ? "on" : ""}" data-inv="${k}">${v}</button>`).join("")}</div>
-      <div class="chips" style="margin-bottom:14px">${Object.entries(TAGS).map(([k, v]) => `<button class="chip ${S.tags.includes(k) ? "on" : ""}" data-tg="${k}">${v}</button>`).join("")}</div></details>
-    </div>
-    <div class="reshead"><b id="scount">Recherche…</b><button class="btn ghost sm" id="sreset">Tout effacer</button></div>
-    <div class="feed" id="sres" style="padding-top:8px"></div>`);
+  setView(`<div class="srch">
+      <div class="inwrap"><span class="sicon">${ic("search")}</span><input class="input" id="sq" type="search" enterkeyhint="search" placeholder="Rue, lieu, description…" value="${esc(S.q)}"></div>
+      <div class="sfbar">
+        <button class="sfc ${S.near ? "on" : ""}" id="fwhere">${ic("pin", "sm")}<span>${S.near ? esc(S.city && S.city !== "Ma position" ? S.city : "Près de moi") + ` ${S.radius} km` : "Partout"}</span>${ic("chev", "dn")}</button>
+        <button class="sfc ${S.period !== "all" ? "on" : ""}" id="fwhen">${ic("clock", "sm")}<span>${esc(plab)}</span>${ic("chev", "dn")}</button>
+        <button class="sfc ${nf ? "on" : ""}" id="fmore">${ic("shield", "sm")}<span>Filtres${nf ? ` · ${nf}` : ""}</span>${ic("chev", "dn")}</button>
+      </div></div>
+    <div class="reshead"><b id="scount">Recherche…</b>${active ? `<button class="lnk sm" id="sreset">Tout effacer</button>` : ""}</div>
+    <div class="myvg" id="sres"></div><div style="height:30px"></div>`);
   let t, seq = 0;
   const run = async () => {
     const my = ++seq;
     try {
       const d = await api("api/reports?" + searchQS());
       if (my !== seq || !$("#sres")) return;
-      $("#scount").textContent = d.reports.length ? `${d.reports.length} résultat${d.reports.length > 1 ? "s" : ""}` : "Aucun résultat";
-      $("#sres").innerHTML = d.reports.length ? d.reports.map(r => postCard(r)).join("") : `<div class="empty" style="padding:30px 10px">${ic("search")}<p>Essayez une autre ville, une période plus large ou moins de filtres.</p></div>`;
+      $("#scount").textContent = d.reports.length ? `${d.reports.length} vidéo${d.reports.length > 1 ? "s" : ""}` : "Aucun résultat";
+      $("#sres").innerHTML = d.reports.length ? d.reports.map(resCard).join("") : `<div class="empty" style="grid-column:1/-1;padding:30px 10px">${ic("search")}<p>Essayez une autre ville, une période plus large ou moins de filtres.</p></div>`;
     } catch (e) { toast(e.message, "bad"); }
   };
   const later = () => { clearTimeout(t); t = setTimeout(run, 250); };
   $("#sq").oninput = e => { S.q = e.target.value; later(); };
-  $("#scity").onchange = e => {
-    S.city = e.target.value; const c = cityCoords(S.city);
-    if (!S.city.trim()) S.near = null; else if (c) S.near = c; else if (S.city !== "Ma position") return toast("Ville inconnue : choisissez dans la liste.", "bad");
-    searchView();
-  };
-  $("#sme").onclick = () => hasGeo() ? getPosBtn($("#sme"), p => { userPos = [p.coords.latitude, p.coords.longitude]; S.near = userPos; S.city = "Ma position"; searchView(); }, () => toast("Position refusée.", "bad"), {timeout: 8000}) : toast("Position indisponible.", "bad");
-  $$("[data-r]").forEach(b => b.onclick = () => { S.radius = +b.dataset.r; searchView(); });
-  $$("[data-p]").forEach(b => b.onclick = () => { S.period = b.dataset.p; searchView(); });
-  const fr = $("#sfrom"), to = $("#sto"); fr.onchange = () => { S.from = fr.value; run(); }; to.onchange = () => { S.to = to.value; run(); };
-  $$("[data-inv]").forEach(b => b.onclick = () => { S.involved = S.involved === b.dataset.inv ? "" : b.dataset.inv; searchView(); });
-  $$("[data-tg]").forEach(b => b.onclick = () => { const k = b.dataset.tg; S.tags = S.tags.includes(k) ? S.tags.filter(x => x !== k) : [...S.tags, k]; searchView(); });
-  $("#sreset").onclick = () => { search = {q: "", city: "", near: null, radius: 20, period: "all", from: "", to: "", involved: "", tags: []}; searchView(); };
+  const done = close => { close(); searchView(); };
+  $("#fwhere").onclick = () => sheet(`<h3>Où ?</h3>
+      <div class="row2"><input class="input" id="scity" list="citylist" placeholder="Une ville" value="${S.city && S.city !== "Ma position" ? esc(S.city) : ""}" autocomplete="off"><button class="btn icon" id="sme" aria-label="Près de moi">${ic("locate")}</button></div>
+      <div class="chips" style="margin-top:12px">${CITIES.slice(0, 8).map(c => `<button class="chip ${S.city === c[0] ? "on" : ""}" data-c="${esc(c[0])}">${esc(c[0])}</button>`).join("")}</div>
+      <span class="lbl" style="display:block;margin:16px 0 8px">Rayon</span>
+      <div class="chips">${[5, 20, 50].map(k => `<button class="chip ${S.radius === k ? "on" : ""}" data-r="${k}">${k} km</button>`).join("")}</div>
+      <button class="btn block" id="sall" style="margin-top:18px">Toute la France</button>`, (p, close) => {
+    const pick = (name, ll) => { S.city = name; S.near = ll; done(close); };
+    $("#scity", p).onchange = e => { const v = e.target.value.trim(), c = cityCoords(v); if (!v) return; if (c) pick(v, c); else toast("Ville inconnue : choisissez dans la liste.", "bad"); };
+    $$("[data-c]", p).forEach(b => b.onclick = () => pick(b.dataset.c, cityCoords(b.dataset.c)));
+    $$("[data-r]", p).forEach(b => b.onclick = () => { S.radius = +b.dataset.r; $$("[data-r]", p).forEach(x => x.classList.toggle("on", x === b)); if (S.near) done(close); });
+    $("#sme", p).onclick = () => hasGeo() ? getPosBtn($("#sme", p), q => { userPos = [q.coords.latitude, q.coords.longitude]; pick("Ma position", userPos); }, () => toast("Position refusée.", "bad"), {timeout: 8000}) : toast("Position indisponible.", "bad");
+    $("#sall", p).onclick = () => pick("", null);
+  });
+  $("#fwhen").onclick = () => sheet(`<h3>Quand ?</h3>
+      <div class="chips">${PERIODS.map(([k, l]) => `<button class="chip ${S.period === k ? "on" : ""}" data-p="${k}">${k === "all" ? "Tout" : l}</button>`).join("")}</div>
+      <div class="row2" id="sdates" ${S.period === "custom" ? "" : "hidden"} style="margin-top:14px"><input class="input" type="date" id="sfrom" value="${S.from}" aria-label="Du"><input class="input" type="date" id="sto" value="${S.to}" aria-label="Au"></div>
+      <button class="btn primary block" id="sok" style="margin-top:18px">Valider</button>`, (p, close) => {
+    $$("[data-p]", p).forEach(b => b.onclick = () => { S.period = b.dataset.p; if (S.period !== "custom") return done(close); $$("[data-p]", p).forEach(x => x.classList.toggle("on", x === b)); $("#sdates", p).hidden = false; });
+    $("#sok", p).onclick = () => { S.from = $("#sfrom", p).value; S.to = $("#sto", p).value; done(close); };
+  });
+  $("#fmore").onclick = () => sheet(`<h3>Filtres</h3>
+      <span class="lbl" style="display:block;margin:4px 0 8px">Forces présentes</span>
+      <div class="chips">${Object.entries(INVOLVED).filter(([k]) => k !== "inconnu").map(([k, v]) => `<button class="chip ${S.involved === k ? "on" : ""}" data-inv="${k}">${v}</button>`).join("")}</div>
+      <span class="lbl" style="display:block;margin:16px 0 8px">Type d'intervention</span>
+      <div class="chips">${Object.entries(TAGS).map(([k, v]) => `<button class="chip ${S.tags.includes(k) ? "on" : ""}" data-tg="${k}">${v}</button>`).join("")}</div>
+      <button class="btn primary block" id="sok" style="margin-top:18px">Voir les vidéos</button>`, (p, close) => {
+    $$("[data-inv]", p).forEach(b => b.onclick = () => { S.involved = S.involved === b.dataset.inv ? "" : b.dataset.inv; $$("[data-inv]", p).forEach(x => x.classList.toggle("on", x.dataset.inv === S.involved)); });
+    $$("[data-tg]", p).forEach(b => b.onclick = () => { const k = b.dataset.tg; S.tags = S.tags.includes(k) ? S.tags.filter(x => x !== k) : [...S.tags, k]; b.classList.toggle("on"); });
+    $("#sok", p).onclick = () => done(close);
+  });
+  const rs = $("#sreset"); if (rs) rs.onclick = () => { search = {q: "", city: "", near: null, radius: 20, period: "all", from: "", to: "", involved: "", tags: []}; searchView(); };
   run();
 }
 
