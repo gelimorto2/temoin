@@ -128,7 +128,7 @@ def init():
                     "ALTER TABLE reports ADD COLUMN live_cid TEXT", "ALTER TABLE reports ADD COLUMN live_last REAL",
                     "ALTER TABLE reports ADD COLUMN offtopic INTEGER DEFAULT 0", "ALTER TABLE reports ADD COLUMN appeal INTEGER DEFAULT 0", "ALTER TABLE reports ADD COLUMN live_mime TEXT", "ALTER TABLE reports ADD COLUMN mod_note TEXT",
                     "ALTER TABLE reports ADD COLUMN queued_at REAL", "ALTER TABLE reports ADD COLUMN proc_started REAL",
-                    "ALTER TABLE reports ADD COLUMN src_dur REAL", "ALTER TABLE reports ADD COLUMN prio REAL", "ALTER TABLE users ADD COLUMN invited_by INTEGER",
+                    "ALTER TABLE reports ADD COLUMN src_dur REAL", "ALTER TABLE reports ADD COLUMN orig_warned INTEGER DEFAULT 0", "ALTER TABLE reports ADD COLUMN orig_purge INTEGER DEFAULT 0", "ALTER TABLE reports ADD COLUMN prio REAL", "ALTER TABLE users ADD COLUMN invited_by INTEGER",
                     "CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v REAL)",
                     "CREATE TABLE IF NOT EXISTS shares(id INTEGER PRIMARY KEY, report_id INTEGER, token_hash TEXT UNIQUE, created REAL, revoked INTEGER DEFAULT 0)",
                     "ALTER TABLE users ADD COLUMN mfa TEXT", "ALTER TABLE users ADD COLUMN provider TEXT",
@@ -207,6 +207,7 @@ def totp_verify(secret, code, last_step):
 # Still open without a session: /robots.txt, the private share links /s/<token> (for a relative or a lawyer; turn off with
 # WB_SHARE_OPEN=0), and moderators using the admin token.
 SHARE_OPEN = os.environ.get("WB_SHARE_OPEN", "1") == "1"
+SHARE_TTL = 7 * 86400   # a private share link works 7 days, then the author makes a new one
 SHARE_PATH = re.compile(r"/s/[\w-]{20,60}(/info|/video)?")
 GATE_STUB = ("""<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="color-scheme" content="dark light"><title>401</title>
@@ -229,7 +230,7 @@ fetch("auth/telegram",{method:"POST",headers:{"Content-Type":"application/json"}
 
 
 # ---------- sign-in: Telegram only ----------
-# Accounts are keyed on sha("telegram:<id>") only: no email, no name, nothing else is kept.
+# Accounts are keyed on HMAC(secret, "telegram:<id>") only (older accounts: sha, moved at next sign-in): no email, no name, nothing else is kept.
 FINISH = {}   # one-time post-sign-in links: key -> (Set-Cookie headers, expiry)
 PUBLIC = os.environ.get("WB_PUBLIC_URL", "https://temoin.eu").rstrip("/")
 FAKE_MAIL = os.environ.get("WB_MAIL_FAKE") == "1" and DEV        # tests: mails go to DATA/outbox.jsonl
@@ -285,6 +286,51 @@ def tg_check(init_data, token=None):
         return None
     return uid
 
+def _pepper():
+    """Secret mixed into every account key, kept next to the code (not in the database, not in the NAS backup):
+    a copy of the database alone no longer gives the Telegram ids, emails or pseudos back by trying them all."""
+    f = ROOT / ".key-pepper"
+    try:
+        v = f.read_text().strip()
+    except OSError:
+        v = ""
+    if not v:
+        v = secrets.token_hex(32)
+        f.write_text(v)
+        os.chmod(f, 0o600)
+    return bytes.fromhex(v)
+
+
+PEPPER = _pepper()
+
+
+def akey(t):
+    return hmac.new(PEPPER, t.encode(), hashlib.sha256).hexdigest()
+
+
+def find_acct(c, new, old, email_only=False):
+    """Account by key. Accounts made before the keyed hash have sha(...): found by it once, then moved to the new key."""
+    cond = "(provider='email' AND provider_key=?) OR alt_key=?" if email_only else "provider_key=? OR alt_key=?"
+    u = c.execute(f"SELECT * FROM users WHERE {cond}", (new, new)).fetchone()
+    if u or not old:
+        return u
+    u = c.execute(f"SELECT * FROM users WHERE {cond}", (old, old)).fetchone()
+    if not u:
+        return None
+    if u["provider_key"] == old:
+        c.execute("UPDATE users SET provider_key=? WHERE id=?", (new, u["id"]))
+    if u["alt_key"] == old:
+        c.execute("UPDATE users SET alt_key=? WHERE id=?", (new, u["id"]))
+    try:   # a moderator listed by the old key keeps the role
+        f = ROOT / ".admins-tg"
+        lines = f.read_text().splitlines()
+        if old in [l.strip().lower() for l in lines]:
+            f.write_text("\n".join(new if l.strip().lower() == old else l for l in lines) + "\n")
+    except OSError:
+        pass
+    return c.execute("SELECT * FROM users WHERE id=?", (u["id"],)).fetchone()
+
+
 def admin_emails():
     """Moderators: email+password accounts listed in ~/witness-board/.admins (one per line). Their 2FA protects the role."""
     return {l.lower() for l in secret_lines(".admins")} | {e.strip().lower() for e in os.environ.get("WB_ADMIN_EMAILS", "").split(",") if e.strip()}
@@ -298,13 +344,20 @@ EMAIL_RE = re.compile(r"[^@\s]{1,64}@[^@\s]{1,190}")
 PSEUDO_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{2,23}")
 
 
+def legacy_login_key(raw):
+    v = str(raw or "").strip().lower()
+    if "@" in v:
+        return sha("email:" + v) if EMAIL_RE.fullmatch(v) and len(v) <= 254 else None
+    return sha("pseudo:" + v) if PSEUDO_RE.fullmatch(v) else None
+
+
 def login_key(raw):
     """Login identifier -> account key, or None. An email gives sha("email:<address>"), a pseudo gives sha("pseudo:<name>"):
     in both cases only the hash is kept, never the address or the pseudo."""
     v = str(raw or "").strip().lower()
     if "@" in v:
-        return sha("email:" + v) if EMAIL_RE.fullmatch(v) and len(v) <= 254 else None
-    return sha("pseudo:" + v) if PSEUDO_RE.fullmatch(v) else None
+        return akey("email:" + v) if EMAIL_RE.fullmatch(v) and len(v) <= 254 else None
+    return akey("pseudo:" + v) if PSEUDO_RE.fullmatch(v) else None
 
 
 def pw_hash(pw, salt):
@@ -434,7 +487,11 @@ def admin_tg():
     """Telegram moderators: ~/witness-board/.admins-tg, one per line = the account key (sha256 of "telegram:<id>"), or the numeric Telegram id."""
     out = set()
     for l in secret_lines(".admins-tg"):
-        out.add(hashlib.sha256(f"telegram:{l}".encode()).hexdigest() if l.isdigit() else l.lower())
+        if l.isdigit():
+            out.add(akey(f"telegram:{l}"))
+            out.add(hashlib.sha256(f"telegram:{l}".encode()).hexdigest())
+        else:
+            out.add(l.lower())
     return out
 
 
@@ -875,7 +932,10 @@ def worker(engine=None):
             with db() as c:
                 c.execute("UPDATE reports SET media_kind=?, duration=? WHERE id=?", (kind, dur, rid))
             print(f"[processed] report {rid}: {kind}, {n} face boxes censored{' on ' + host if host else ''}", flush=True)
-            print(f"[ai review] report {rid}: {review_report(rid)}", flush=True)   # before 'review' so the author sees the verdict at once
+            with db() as c:
+                purge = c.execute("SELECT orig_purge FROM reports WHERE id=?", (rid,)).fetchone()
+            if not (purge and purge[0]):   # blurred only because the original is being deleted: no AI call (limited quota)
+                print(f"[ai review] report {rid}: {review_report(rid)}", flush=True)   # before 'review' so the author sees the verdict at once
             with db() as c:
                 c.execute("UPDATE reports SET status='review' WHERE id=? AND status='processing'", (rid,))
             if src_dur and src_dur > 2:   # learn the real speed (EMA) so the next estimates get closer
@@ -1189,6 +1249,47 @@ def prepare_from_original(rid, orig):
         shutil.copyfile(orig, UP / f"{rid}.orig")
 
 
+ORIG_DAYS = 7   # an unblurred original stays on the server 7 days (the author is warned the day before), then only the blurred copy remains
+
+
+def orig_sweeper():
+    """Every 15 min: warn on day 6, then on day 7 blur what was never blurred and delete the unblurred original."""
+    while True:
+        time.sleep(900)
+        try:
+            now, started = time.time(), 0
+            with db() as c:
+                rows = c.execute("SELECT * FROM reports WHERE created<? AND status NOT IN ('live','awaiting_media','processing')",
+                                 (now - (ORIG_DAYS - 1) * 86400,)).fetchall()
+            for r in rows:
+                rid = r["id"]
+                kept = [f for f in ORIG.glob(f"{rid}.*") if f.is_file()]
+                if not kept:
+                    continue
+                if now - r["created"] < ORIG_DAYS * 86400:
+                    if not r["orig_warned"]:
+                        with db() as c:
+                            notify(c, r["user_id"], "orig", "L'original non flouté de votre vidéo sera supprimé du serveur demain. "
+                                   "Téléchargez-le maintenant si vous en avez besoin (plainte, avocat·e).", report_id=rid)
+                            c.execute("UPDATE reports SET orig_warned=1 WHERE id=?", (rid,))
+                    continue
+                if r["status"] == "review" and not blurred_ready(rid) and not r["orig_purge"]:
+                    if started < 3:   # make the blurred copy first (a few at a time); deleted on a later pass
+                        prepare_from_original(rid, kept[0])
+                        with db() as c:
+                            c.execute("UPDATE reports SET status='processing', orig_purge=1 WHERE id=?", (rid,))
+                        enqueue(rid)
+                        started += 1
+                    continue
+                for f in kept + [PTHUMB / f"{rid}.jpg"]:
+                    f.unlink(missing_ok=True)
+                with db() as c:
+                    c.execute("UPDATE reports SET keep_original=0, orig_until_publish=0 WHERE id=?", (rid,))
+                print(f"[orig] report {rid}: unblurred original deleted after {ORIG_DAYS} days", flush=True)
+        except Exception:
+            traceback.print_exc()
+
+
 def live_sweeper():
     while True:
         time.sleep(30)
@@ -1272,7 +1373,7 @@ def pub(c, r, viewer):
         d["live"] = bool(r["live_cid"])
         d["mod_note"] = r["mod_note"]
         d["offtopic"], d["appeal"] = bool(r["offtopic"]), bool(r["appeal"])
-        d["shares"] = c.execute("SELECT COUNT(*) FROM shares WHERE report_id=? AND revoked=0", (r["id"],)).fetchone()[0]
+        d["shares"] = c.execute("SELECT COUNT(*) FROM shares WHERE report_id=? AND revoked=0 AND created>?", (r["id"], time.time() - SHARE_TTL)).fetchone()[0]
         d["exact"] = [r["lat"], r["lon"]]
         if r["status"] == "processing":
             left, ahead = eta(c, r)
@@ -1366,7 +1467,7 @@ class H(BaseHTTPRequestHandler):
             return active_ban(c, me, dev)
 
     def admin_ok(self, q):
-        if ADMIN_TOKEN and secrets.compare_digest((q.get("t") or [""])[0], ADMIN_TOKEN):
+        if ADMIN_TOKEN and secrets.compare_digest(self.headers.get("X-Admin-Token", ""), ADMIN_TOKEN):   # never ?t= (it ends up in logs and history)
             return True
         return is_admin(self.user())
 
@@ -1439,11 +1540,11 @@ class H(BaseHTTPRequestHandler):
             if tid is None:
                 return self.redirect("/login?e=1")
             with db() as c:
-                u = c.execute("SELECT * FROM users WHERE provider_key=? OR alt_key=?", (sha(f"telegram:{tid}"), sha(f"telegram:{tid}"))).fetchone()
+                u = find_acct(c, akey(f"telegram:{tid}"), sha(f"telegram:{tid}"))
                 if u and active_ban(c, u, None):
                     return self.redirect("/login?e=1")
                 uid = u["id"] if u else c.execute("INSERT INTO users(provider,provider_key,totp_ok,created) VALUES('telegram',?,1,?)",
-                                                  (sha(f"telegram:{tid}"), time.time())).lastrowid
+                                                  (akey(f"telegram:{tid}"), time.time())).lastrowid
                 if not u:
                     self.ref_new(uid, c)
             return self.redirect("/", extra=self.start_session(uid))
@@ -1875,7 +1976,7 @@ class H(BaseHTTPRequestHandler):
     # --- "Prévenir un proche": a secret, revocable read-only link to one dossier (live or finished)
     def share_get(self, token, what):
         with db() as c:
-            s = c.execute("SELECT * FROM shares WHERE token_hash=? AND revoked=0", (sha(token),)).fetchone()
+            s = c.execute("SELECT * FROM shares WHERE token_hash=? AND revoked=0 AND created>?", (sha(token), time.time() - SHARE_TTL)).fetchone()
             r = c.execute("SELECT * FROM reports WHERE id=?", (s["report_id"],)).fetchone() if s else None
         if not r:
             return self.send(404, b"<!doctype html><meta charset=utf-8><title>Lien expir\xc3\xa9</title><body style='font:16px system-ui;background:#0b0c0e;color:#eee;padding:40px'>Ce lien n'existe pas ou a \xc3\xa9t\xc3\xa9 r\xc3\xa9voqu\xc3\xa9.", "text/html; charset=utf-8")
@@ -2026,9 +2127,9 @@ class H(BaseHTTPRequestHandler):
             tid = tg_check(self.json().get("initData", ""))
             if tid is None:
                 return self.send(401, {"error": "Connexion Telegram refusée."})
-            key = sha(f"telegram:{tid}")
+            key = akey(f"telegram:{tid}")
             with db() as c:
-                u = c.execute("SELECT * FROM users WHERE provider_key=? OR alt_key=?", (key, key)).fetchone()
+                u = find_acct(c, key, sha(f"telegram:{tid}"))
                 b = active_ban(c, u, None) if u else None
                 if b:
                     return self.send(403, {"error": "Accès suspendu.", "ban": b})
@@ -2051,7 +2152,7 @@ class H(BaseHTTPRequestHandler):
             with db() as c:
                 if me["provider"] == "email" or me["alt_key"]:
                     return self.send(409, {"error": "Ce compte a déjà une connexion email ou pseudo."})
-                x = c.execute("SELECT * FROM users WHERE (provider='email' AND provider_key=?) OR alt_key=?", (key, key)).fetchone()
+                x = find_acct(c, key, legacy_login_key(d.get("email")), email_only=True)
                 if d.get("mode") != "connect":
                     if x:
                         return self.send(409, {"error": "Un compte existe déjà avec cet identifiant."})
@@ -2079,7 +2180,7 @@ class H(BaseHTTPRequestHandler):
             if limited(ip, "web-auth", 15, 900) or limited(key[:24], "web-auth-acct", 8, 900):
                 return self.send(429, {"error": "Trop d'essais, réessayez dans quelques minutes."})
             with db() as c:
-                u = c.execute("SELECT * FROM users WHERE (provider='email' AND provider_key=?) OR alt_key=?", (key, key)).fetchone()
+                u = find_acct(c, key, legacy_login_key(d.get("email")), email_only=True)
                 if p == "/auth/web-register":
                     if u:
                         return self.send(409, {"error": "Ce compte existe déjà : connectez-vous."})
@@ -2492,11 +2593,11 @@ class H(BaseHTTPRequestHandler):
                 if m.group(2):
                     c.execute("UPDATE shares SET revoked=1 WHERE report_id=?", (rid,))
                     return self.send(200, {"ok": True})
-                if c.execute("SELECT COUNT(*) FROM shares WHERE report_id=? AND revoked=0", (rid,)).fetchone()[0] >= 5:
+                if c.execute("SELECT COUNT(*) FROM shares WHERE report_id=? AND revoked=0 AND created>?", (rid, time.time() - SHARE_TTL)).fetchone()[0] >= 5:
                     return self.send(400, {"error": "5 liens actifs maximum : révoquez-les d'abord."})
                 tok = secrets.token_urlsafe(24)
                 c.execute("INSERT INTO shares(report_id,token_hash,created) VALUES(?,?,?)", (rid, sha(tok), time.time()))
-            return self.send(200, {"token": tok, "path": "s/" + tok})
+            return self.send(200, {"token": tok, "path": "s/" + tok, "expires": time.time() + SHARE_TTL})
         m = re.fullmatch(r"/api/reports/(\d+)/like", p)
         if m:
             rid = int(m.group(1))
@@ -2913,5 +3014,6 @@ if __name__ == "__main__":
     for e in (ENGINES or [None]):
         threading.Thread(target=worker, args=(e,), daemon=True).start()
     threading.Thread(target=live_sweeper, daemon=True).start()
+    threading.Thread(target=orig_sweeper, daemon=True).start()
     print(f"Témoin on http://127.0.0.1:{PORT}  (data: {DATA}, engines: {', '.join(h or 'local' for h, _ in ENGINES) or 'local'}, admin {'on' if ADMIN_TOKEN else 'off'})", flush=True)
     ThreadingHTTPServer((os.environ.get("WB_BIND", "127.0.0.1"), PORT), H).serve_forever()

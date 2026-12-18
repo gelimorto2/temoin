@@ -10,7 +10,9 @@ DB = Path.home() / "witness-board/data-real/app.db"
 ADMIN = 1
 if len(sys.argv) != 2 or "@" not in sys.argv[1]:
     sys.exit("usage: link_admin_email.py <email>")
-key = hashlib.sha256(("email:" + sys.argv[1].strip().lower()).encode()).hexdigest()
+import hmac
+_pep = bytes.fromhex((Path(__file__).parent / ".key-pepper").read_text().strip())
+key = hmac.new(_pep, ("email:" + sys.argv[1].strip().lower()).encode(), hashlib.sha256).hexdigest()   # same keyed hash as server.py
 c = sqlite3.connect(DB); c.row_factory = sqlite3.Row
 a = c.execute("SELECT * FROM users WHERE id=?", (ADMIN,)).fetchone()
 x = c.execute("SELECT * FROM users WHERE (provider='email' AND provider_key=?) OR alt_key=?", (key, key)).fetchone()

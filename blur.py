@@ -12,6 +12,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+_RNG = np.random.default_rng()
+
 MODEL = str(Path(__file__).parent / "models" / "yunet.onnx")
 MAX_SIDE = 1280
 VID_SIDE = 1280      # videos: output long side (photos keep MAX_SIDE)
@@ -21,9 +23,11 @@ SMOOTH = 5          # frames either side
 STRIDE = 5          # video: detect every Nth frame (boxes are held over the skipped ones)
 DET_SIDE = 1280     # video: detect at full normalized size (downscaling lost small and masked faces)
 PAD = 0.3           # box padding fraction (hair, ears, jaw: a face is also recognised by its outline)
-BLOCKS = 6          # pixel blocks across a face: few enough that no feature survives
+BLOCKS = 3          # pixel blocks across a face: few enough that no feature survives
 STRONG = 0.60        # score from which a face of any size is kept
 SMALL_PX = 100      # below this width a face only needs SCORE+0.05
+QUANT = 40          # anti-reverse: block colours are rounded to steps of this size (0-255)
+NOISE = 7           # anti-reverse: random noise (std dev) added over each censored area, new on every frame
 SCORE = 0.30        # low on purpose: over-blur is better than missing a face
 
 
@@ -92,11 +96,14 @@ def censor(img, box):
     sw = max(2, min(BLOCKS, bw // 4))
     sh = max(2, min(round(BLOCKS * bh / max(1, bw)), bh // 4))
     small = cv2.resize(roi, (sw, sh), interpolation=cv2.INTER_AREA)
+    small = (np.round(small.astype(np.float32) / QUANT) * QUANT).clip(0, 255).astype(np.uint8)   # anti-reverse: few colour levels
     # smooth upscale of the tiny mosaic = a soft colour blob. As strong as a huge gaussian blur, but ~free
     # (a gaussian with sigma = bw/7 made crowd videos 4.4x slower on leoserv1)
     soft = cv2.resize(small, (bw, bh), interpolation=cv2.INTER_LINEAR)
     k = max(3, min(bw, bh) // 5)   # box blur: same cost whatever its size (running sums)
-    img[y0:y1, x0:x1] = cv2.blur(soft, (k, k), borderType=cv2.BORDER_REPLICATE)
+    out = cv2.blur(soft, (k, k), borderType=cv2.BORDER_REPLICATE).astype(np.int16)
+    out += _RNG.normal(0, NOISE, out.shape).astype(np.int16)   # anti-reverse: unique noise, nothing stable to average out
+    img[y0:y1, x0:x1] = out.clip(0, 255).astype(np.uint8)
 
 
 def merge(boxes):

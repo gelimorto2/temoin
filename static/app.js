@@ -1183,7 +1183,7 @@ async function reportView(id) {
     live: ["video", "Live en cours de réception", "S'il a été coupé (téléphone pris, plus de réseau), il sera terminé automatiquement au bout de 10 minutes. Ce qui a été reçu est sauvegardé."]};
   const bn = BANNER[r.status];
   const ownerBanner = r.mine && r.status !== "published" ? `<div class="owner ${review ? "priv" : ""}"><h3>${ic(bn ? bn[0] : review ? "lock" : "alert", "sm")}${bn ? bn[1] : review ? "Privé · visible par vous seul·e" : STATUS[r.status]?.[0] || r.status}</h3>
-    <p>${bn ? bn[2] : r.status === "awaiting_media" ? "L'envoi a été interrompu. Re-choisissez le même fichier : il reprendra là où il s'est arrêté." : review ? (r.original ? "L'original non flouté est à l'abri sur le serveur." : "La copie gardée est floutée : gardez l'original sur votre téléphone.") + " Vous pouvez l'envoyer à un proche, préparer une plainte, ou le publier." : r.status === "failed" ? esc(r.fail_reason || "Le traitement a échoué. Rien n'a été publié.") : "Visible uniquement par vous."}</p>
+    <p>${bn ? bn[2] : r.status === "awaiting_media" ? "L'envoi a été interrompu. Re-choisissez le même fichier : il reprendra là où il s'est arrêté." : review ? (r.original ? "L'original non flouté est à l'abri sur le serveur pendant 7 jours : téléchargez-le si vous en avez besoin, ensuite seule la version floutée reste." : "La copie gardée est floutée : gardez l'original sur votre téléphone.") + " Vous pouvez l'envoyer à un proche, préparer une plainte, ou le publier." : r.status === "failed" ? esc(r.fail_reason || "Le traitement a échoué. Rien n'a été publié.") : "Visible uniquement par vous."}</p>
     ${r.status === "live" ? `<button class="btn primary block" id="lfin" style="margin-top:12px">${ic("check")}Terminer le live maintenant</button>` : ""}
     ${r.status === "rejected" && r.offtopic && !r.appeal ? `<button class="btn primary block" id="appeal" style="margin-top:12px">${ic("users")}Demander une réanalyse</button>` : ""}
     ${r.status === "failed" && r.original ? `<button class="btn primary block" id="retry" style="margin-top:12px">${ic("blur")}Relancer le floutage</button>` : ""}
@@ -2856,7 +2856,7 @@ function usersPanel(us) {
 }
 async function adminView(t) {
   topBar({title: "Modération", back: true});
-  const qs = u => t ? u + (u.includes("?") ? "&" : "?") + "t=" + encodeURIComponent(t) : u;
+  const qs = u => u;   // the admin token is never put in an address any more (moderators use their account)
   setView(`<div class="pad"><div class="skel" style="height:120px;margin-top:10px"></div></div>`);
   let d;
   try { d = await api(qs("api/admin/list")); }
@@ -3421,27 +3421,114 @@ const FICHES = () => {
       ${card("alert", "Je suis blessé·e", ["Urgence : <b>15</b> ou <b>112</b>.", "Allez aux urgences ou chez un médecin <b>dès que possible</b>.", "Demandez un <b>certificat médical</b> qui décrit les blessures et fixe l'<b>ITT</b>.", "Photographiez les blessures avec la date, gardez les vêtements abîmés."])}
       ${card("users", "Un proche est en garde à vue", ["La garde à vue dure 24 h, renouvelable une fois (plus pour certains faits graves).", "Il ou elle a droit à un·e avocat·e : <b>vous pouvez en désigner un·e</b>.", "Il ou elle a droit à un médecin et à faire prévenir un proche.", "Appelez la <b>Legal team (07 53 05 25 30)</b> : donnez son nom, l'heure et le lieu de l'arrestation.", "Pour de l'aide : Point-justice <b>30 39</b>."])}`;
 };
+// ---------- SOS : assistant pas à pas ----------
+const SOS_FLOWS = [
+  {id: "danger", icon: "alert", t: "Je suis en danger", d: "Menace, agression, foule dangereuse", steps: [
+    {t: "Éloignez-vous", d: "Partez du danger vers un endroit <b>éclairé et fréquenté</b> : commerce, café, groupe de personnes.<br>Marchez vite, ne courez pas dans une foule. Ne vous isolez pas."},
+    {t: "Appelez le 112", d: "Dites : <b>où vous êtes</b> (rue, ville), <b>ce qui se passe</b>, et si quelqu'un est blessé. Restez en ligne.<br>Si parler est dangereux : envoyez un SMS au <b>114</b>.", acts: [["call", "112", "Appeler le 112"], ["sms", "114", "SMS au 114"]]},
+    {t: "Prévenez un proche", d: "Envoyez votre position à quelqu'un de confiance, pour qu'il sache où vous êtes.", acts: [["loc"]]},
+    {t: "Filmez, seulement si c'est sans risque", d: "Une vidéo sauvegardée en direct reste à l'abri même si on vous prend le téléphone.", acts: [["live"]]}]},
+  {id: "hurt", icon: "plus", t: "Quelqu'un est blessé", d: "Il ou elle saigne, ne répond pas", steps: [
+    {t: "Protégez-vous d'abord", d: "Vérifiez qu'il n'y a plus de danger pour vous <b>et</b> pour la personne. Ne vous mettez pas en danger."},
+    {t: "Appelez le 15 ou le 112", d: "Dites <b>où vous êtes</b> et ce que vous voyez. Mettez le téléphone sur haut-parleur : ils vous guident.", acts: [["call", "15", "Appeler le 15 (SAMU)"], ["call", "112", "Appeler le 112"]]},
+    {t: "Elle saigne", d: "<b>Appuyez fort et sans relâcher</b> sur la plaie avec un tissu propre.<br>S'il s'imbibe, ne l'enlevez pas : ajoutez-en un autre par-dessus et continuez d'appuyer."},
+    {t: "Elle ne répond pas", d: "Elle <b>respire</b> : couchez-la sur le côté et surveillez sa respiration.<br>Elle <b>ne respire pas</b> : le 15 vous guide pour le massage cardiaque.<br>Ne la déplacez pas si elle s'est plainte du dos ou de la nuque, sauf danger immédiat."},
+    {t: "Restez jusqu'aux secours", d: "Gardez-la au chaud, parlez-lui, notez l'heure. Cherchez un·e secouriste ou un <b>street medic</b> : croix sur le brassard, le casque ou le sac.", acts: [["signal", "Signaler un besoin de médic"]]}]},
+  {id: "me", icon: "plus", t: "Je suis blessé·e", d: "Coup, chute, brûlure", steps: [
+    {t: "Si c'est grave, appelez", d: "Difficulté à respirer, saignement qui ne s'arrête pas, perte de connaissance, douleur à la poitrine : <b>15</b> ou <b>112</b>.", acts: [["call", "15", "Appeler le 15 (SAMU)"], ["call", "112", "Appeler le 112"]]},
+    {t: "Voyez un médecin", d: "Allez aux urgences ou chez un médecin <b>dès que possible</b>, même si cela semble léger."},
+    {t: "Demandez un certificat médical", d: "Il doit décrire les blessures et fixer l'<b>ITT</b> (durée d'incapacité). Il servira si vous portez plainte."},
+    {t: "Gardez les preuves", d: "Photographiez les blessures avec la date. Gardez les vêtements abîmés, sans les laver."}]},
+  {id: "gas", icon: "alert", t: "Gaz lacrymogène", d: "Yeux, gorge, peau qui brûlent", steps: [
+    {t: "Ne vous frottez pas", d: "<b>Ne touchez ni les yeux ni le visage.</b> Frotter étale le produit et brûle plus."},
+    {t: "Sortez du nuage", d: "Éloignez-vous <b>face au vent</b>, vers l'air libre. Respirez calmement."},
+    {t: "Rincez", d: "Rincez les yeux à l'eau claire ou au sérum physiologique, <b>du coin interne vers l'extérieur</b>, en laissant couler. Retirez les lentilles."},
+    {t: "Changez de vêtements", d: "Dès que possible. Lavez peau et cheveux à l'eau froide.<br>Asthmatique : prenez votre traitement. Gêne pour respirer qui ne passe pas : <b>15</b>.", acts: [["call", "15", "Appeler le 15 (SAMU)"]]}]},
+  {id: "malaise", icon: "alert", t: "Malaise, chaleur, panique", d: "Vertige, souffle court, angoisse", steps: [
+    {t: "Posez-vous", d: "Asseyez-vous ou allongez-vous <b>au frais</b>, loin de la foule. Desserrez les vêtements."},
+    {t: "Buvez", d: "De l'eau, par petites gorgées."},
+    {t: "Respirez lentement", d: "Inspirez <b>4 secondes</b>, expirez <b>6 secondes</b>. Répétez pendant 2 minutes."},
+    {t: "Quand appeler", d: "Douleur à la poitrine, confusion, perte de connaissance, malaise qui ne passe pas : <b>15</b> ou <b>112</b>.", acts: [["call", "15", "Appeler le 15 (SAMU)"], ["call", "112", "Appeler le 112"]]}]},
+  {id: "arrest", icon: "shield", t: "Je suis contrôlé·e ou interpellé·e", d: "Contrôle, arrestation, garde à vue", steps: [
+    {t: "Restez calme", d: "<b>Mains visibles</b>, ne touchez pas les agents.<br><b>Ne résistez pas</b>, même si c'est injuste : la rébellion est un délit. Vous contesterez après."},
+    {t: "Donnez votre identité", d: "Vous pouvez demander calmement le motif.<br>Ensuite, à chaque question : <b>« Je n'ai rien à déclarer »</b>."},
+    {t: "Retenez", d: "L'heure, le lieu, et le numéro <b>RIO</b> des agents (7 chiffres sur l'uniforme)."},
+    {t: "Si vous êtes en garde à vue", d: "Demandez <b>l'avocat·e dont vous avez le nom</b> (sinon un·e commis·e d'office), <b>un médecin</b>, et de <b>prévenir un proche</b>.<br><b>Ne signez rien</b> : ce n'est pas obligatoire."},
+    {t: "Faites prévenir la Legal team", d: "Un proche peut les appeler : nom, heure et lieu de l'arrestation.", acts: [["call", "0753052530", "Legal team · 07 53 05 25 30"]]}]},
+  {id: "violence", icon: "video", t: "Je vois des violences", d: "Quelqu'un se fait frapper ou arrêter", steps: [
+    {t: "Votre sécurité d'abord", d: "<b>Ne vous interposez pas physiquement.</b> Restez à distance, sans gêner."},
+    {t: "Filmez", d: "Filmez à distance, en continu, avec le lieu et les agents visibles.", acts: [["live"]]},
+    {t: "Y a-t-il un blessé ?", d: "Personne blessée : appelez le <b>15</b> ou le <b>112</b>.", acts: [["call", "15", "Appeler le 15 (SAMU)"], ["call", "112", "Appeler le 112"]]},
+    {t: "Si un agent veut votre téléphone", d: "Vous n'êtes pas obligé·e de le donner, mais <b>ne résistez pas</b> s'il le prend. Notez l'heure et son RIO."},
+    {t: "Une arrestation ?", d: "Appelez la <b>Legal team</b> : heure, lieu, et le nom de la personne si vous le connaissez.", acts: [["call", "0753052530", "Legal team · 07 53 05 25 30"]]},
+    {t: "Après", d: "Gardez la vidéo originale et proposez-la à la personne.", acts: [["signal", "Signaler sur la carte"]]}]},
+  {id: "proche", icon: "users", t: "Un proche est en garde à vue", d: "Que faire, qui appeler", steps: [
+    {t: "Ses droits", d: "La garde à vue dure <b>24 h</b>, renouvelable une fois (plus pour certains faits graves).<br>Il ou elle a droit à un·e avocat·e, à un médecin et à faire prévenir un proche."},
+    {t: "Appelez la Legal team", d: "Donnez son nom, l'heure et le lieu de l'arrestation.", acts: [["call", "0753052530", "Legal team · 07 53 05 25 30"]]},
+    {t: "Désignez un·e avocat·e", d: "<b>Vous pouvez en désigner un·e</b> pour lui ou elle. Sinon, un·e commis·e d'office sera nommé·e."},
+    {t: "Besoin d'aide ?", d: "Point-justice : un service gratuit d'information juridique.", acts: [["call", "3039", "Point-justice · 30 39"]]}]}
+];
+
 function urgenceView() {
-  topBar({title: "Urgence", back: true}); P.set("fiches", true);
-  const card = (icon, title, items, open) => `<details class="acc" ${open ? "open" : ""}><summary>${ic(icon)}${title}${ic("chev", "chev")}</summary><ul class="check-list">${items.map(i => `<li>${i}</li>`).join("")}</ul></details>`;
-  setView(`${CALLS(false)}
-    ${canLive() ? `<div class="pad" style="margin-top:12px"><a class="btn block" href="#/live" style="background:var(--rec-dim);color:var(--rec-ink)">${ic("rec")}Filmer maintenant</a></div>` : ""}
-    <div class="pad" style="margin-top:20px">
-      <div class="sublabel" style="margin:0 0 8px">Aide médicale</div>
-      <button class="btn block" id="sosmed" type="button">${sgIc("medical", "sm")}Signaler un besoin d'aide ou de médic sur la carte</button>
-      <div style="height:10px"></div>
-      ${card("alert", "Quelqu'un est blessé ou saigne", ["Appelez le <b>15</b> (SAMU) ou le <b>112</b> et dites où vous êtes.", "Plaie qui saigne : <b>appuyez fort et sans relâcher</b> avec un tissu propre, sans l'enlever s'il s'imbibe : ajoutez-en un autre par-dessus.", "Personne inconsciente qui respire : couchez-la sur le côté, surveillez sa respiration jusqu'aux secours.", "Ne la déplacez pas si elle s'est plainte du dos ou de la nuque, sauf danger immédiat.", "Cherchez un·e secouriste ou un <b>street medic</b> près de vous : croix sur le brassard, le casque ou le sac."], true)}
-      ${card("alert", "Gaz lacrymogène", ["<b>Ne vous frottez pas les yeux</b> ni le visage.", "Éloignez-vous, <b>face au vent</b>, vers l'air libre.", "Rincez les yeux à l'eau claire ou au sérum physiologique, du coin interne vers l'extérieur, en laissant couler. Retirez les lentilles.", "Changez de vêtements dès que possible, lavez peau et cheveux à l'eau froide.", "Asthmatique : prenez votre traitement. Gêne pour respirer qui ne passe pas : <b>15</b>."])}
-      ${card("alert", "Malaise, chaleur, panique", ["Asseyez-vous ou allongez-vous au frais, desserrez les vêtements.", "Buvez de l'eau par petites gorgées.", "Respirez lentement : inspirez 4 s, expirez 6 s.", "Douleur à la poitrine, confusion, perte de connaissance : <b>15</b> ou <b>112</b>."])}
-      <div class="sublabel" style="margin:18px 0 8px">Droits et police</div>
-      ${card("shield", "Je suis contrôlé·e ou interpellé·e", ["<b>Restez calme</b>, mains visibles, ne touchez pas les agents.", "Donnez votre identité. Vous pouvez demander calmement le motif.", "<b>Ne résistez pas</b>, même si c'est injuste : la rébellion est un délit. Vous contesterez après.", "Après l'identité : <b>« Je n'ai rien à déclarer »</b>, à chaque question.", "En garde à vue : demandez <b>l'avocat·e dont vous avez le nom</b> (sinon un·e commis·e d'office), <b>un médecin</b>, et de prévenir un proche. <b>Ne signez rien</b> : ce n'est pas obligatoire.", "Retenez l'heure et les numéros <b>RIO</b> (7 chiffres sur l'uniforme)."], true)}
-      ${card("video", "Je vois quelqu'un se faire frapper", ["Votre sécurité d'abord. <b>Filmez à distance</b>, sans gêner, en continu.", "Ne vous interposez pas physiquement.", "Personne blessée : appelez le <b>15</b> ou le <b>112</b>.", "Si un agent veut votre téléphone : vous n'êtes pas obligé·e de le donner, mais <b>ne résistez pas</b> s'il le prend. Notez l'heure et son RIO.", "Une arrestation ? Appelez la <b>Legal team (07 53 05 25 30)</b> : heure, lieu, et le nom si vous le connaissez.", "Après : gardez la vidéo originale et proposez-la à la personne."])}
-      ${card("alert", "Je suis blessé·e", ["Urgence : <b>15</b> ou <b>112</b>.", "Allez aux urgences ou chez un médecin <b>dès que possible</b>.", "Demandez un <b>certificat médical</b> qui décrit les blessures et fixe l'<b>ITT</b>.", "Photographiez les blessures avec la date, gardez les vêtements abîmés."])}
-      ${card("users", "Un proche est en garde à vue", ["La garde à vue dure 24 h, renouvelable une fois (plus pour certains faits graves).", "Il ou elle a droit à un·e avocat·e : <b>vous pouvez en désigner un·e</b>.", "Il ou elle a droit à un médecin et à faire prévenir un proche.", "Appelez la <b>Legal team (07 53 05 25 30)</b> : donnez son nom, l'heure et le lieu de l'arrestation.", "Pour de l'aide : Point-justice <b>30 39</b>."])}
-    </div>
-    <div class="pad" style="margin-top:18px"><a class="btn block" href="#/assistant/urgence">${ic("chat")}Poser une question à l'assistant</a>
-      <p class="help" style="text-align:center">Ces fiches marchent sans IA. L'assistant peut se tromper : en danger, appelez d'abord.</p></div><div style="height:24px"></div>`);
-  $("#sosmed").onclick = () => openSignal(() => {});
+  topBar({title: "SOS", back: true}); P.set("fiches", true);
+  let flow = null, n = 0;
+  const act = a => {
+    if (a[0] === "call") return `<a class="btn block sosact" href="tel:${a[1]}">${ic("phone")}${a[2]}</a>`;
+    if (a[0] === "sms") return `<a class="btn block sosact" href="sms:${a[1]}">${ic("chat")}${a[2]}</a>`;
+    if (a[0] === "live") return `<a class="btn block sosact" href="${canLive() ? "#/live" : "#/new"}" style="background:var(--rec-dim);color:var(--rec-ink)">${ic("rec")}Filmer maintenant</a>`;
+    if (a[0] === "loc") return `<button class="btn block sosact" type="button" data-sos="loc">${ic("pin")}Envoyer ma position</button>`;
+    if (a[0] === "signal") return `<button class="btn block sosact" type="button" data-sos="signal">${ic("pin")}${a[1]}</button>`;
+    return "";
+  };
+  const sendLoc = () => {
+    if (!hasGeo()) return toast("La localisation n'est pas disponible.", "bad");
+    getPos(p => {
+      const msg = `URGENCE : j'ai besoin d'aide. Ma position : https://maps.google.com/?q=${p.coords.latitude.toFixed(5)},${p.coords.longitude.toFixed(5)}`;
+      const pr = P.get("proche", null);
+      if (pr && pr.phone) location.href = `sms:${pr.phone}?body=${encodeURIComponent(msg)}`;
+      else if (NATIVE && NATIVE.share) NATIVE.share("Ma position", msg);
+      else if (navigator.share) navigator.share({text: msg}).catch(() => {});
+      else copyText(msg).then(() => toast("Message copié."), () => toast("Copie impossible.", "bad"));
+    }, () => toast("Position inconnue : activez la localisation.", "bad"), {timeout: 8000, maximumAge: 30000, enableHighAccuracy: true});
+  };
+  const wire = () => {
+    $$("[data-flow]").forEach(b => b.onclick = () => { flow = SOS_FLOWS.find(f => f.id === b.dataset.flow); n = 0; render(); });
+    $$("[data-sos]").forEach(b => b.onclick = () => { if (b.dataset.sos === "loc") sendLoc(); else openSignal(() => {}); });
+    const nx = $("#sosnext"), pv = $("#sosprev"), re = $("#sosagain");
+    if (nx) nx.onclick = () => { n++; render(); };
+    if (pv) pv.onclick = () => { if (n > 0) n--; else flow = null; render(); };
+    if (re) re.onclick = () => { flow = null; n = 0; render(); };
+  };
+  const COL = {
+    danger: ["#e5484d", "#fff", "sos-danger", "En danger"], hurt: ["#ff8a1f", "#1b0f00", "sos-hurt", "Quelqu'un est blessé"],
+    me: ["#ec4899", "#fff", "sos-me", "Je suis blessé·e"], gas: ["#8b5cf6", "#fff", "sg-gas", "Gaz lacrymogène"],
+    malaise: ["#14b8a6", "#031f1b", "sos-malaise", "Malaise"], arrest: ["#3b82f6", "#fff", "sg-arrest", "Contrôle ou arrestation"],
+    violence: ["#facc15", "#1b1500", "video", "Je vois des violences"], proche: ["#22c55e", "#04200d", "users", "Proche en garde à vue"]};
+  const render = () => {
+    const call = `<a class="sos112" href="tel:112">${ic("phone")}<b>112</b><span>Appeler maintenant</span></a>`;
+    if (!flow) {
+      setView(`<div class="soswrap">${call}
+        <div class="sosgrid">${SOS_FLOWS.map((f, i) => { const c = COL[f.id]; return `<button class="sostile" type="button" data-flow="${f.id}" style="--c:${c[0]};--k:${c[1]};--i:${i}">${ic(c[2])}<b>${c[3]}</b></button>`; }).join("")}</div>
+        <a class="sosask" href="#/assistant/urgence">${ic("chat", "sm")}Poser une question à l'assistant</a></div>`, {flush: true, anim: false});
+    } else {
+      const c = COL[flow.id], N = flow.steps.length, style = `--c:${c[0]};--k:${c[1]}`;
+      const prog = `<div class="sosprog">${flow.steps.map((_, i) => `<i class="${i <= Math.min(n, N) ? "on" : ""}"></i>`).join("")}</div>`;
+      if (n >= N) {
+        setView(`<div class="soswrap" style="${style}">${call}${prog}<div class="sosbody" key="done"><div class="sosbadge done">${ic("check")}</div>
+          <h2>C'est fait</h2><p>Si la situation change ou si vous avez un doute, appelez le <b>112</b>. Vous n'avez pas à rester seul·e : prévenez un proche.</p>
+          ${act(["loc"])}${act(["live"])}</div>
+          <div class="sosnav"><button class="btn sosnext" id="sosagain" type="button">Revenir au début</button></div></div>`, {flush: true, anim: false});
+      } else {
+        const s = flow.steps[n], last = n === N - 1;
+        setView(`<div class="soswrap" style="${style}">${call}${prog}<div class="sosbody" key="${n}"><div class="sosbadge">${ic(c[2])}</div>
+          <small>${c[3]} · étape ${n + 1} sur ${N}</small><h2>${s.t}</h2><p>${s.d}</p>
+          ${(s.acts || []).map(a => act(a)).join("")}</div>
+          <div class="sosnav"><button class="btn" id="sosprev" type="button">${n ? "Retour" : "Menu"}</button><button class="btn sosnext" id="sosnext" type="button">${last ? "Terminer" : "Étape suivante"}</button></div></div>`, {flush: true, anim: false});
+      }
+    }
+    wire();
+  };
+  render();
 }
 
 function assistantView(mode, autoQ, wantSid) {

@@ -67,10 +67,12 @@ label{display:block;font-size:13px;color:var(--mut);margin:10px 0 3px}
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 const root = $("#root");
-const T = new URLSearchParams(location.search).get("t") || "";   // optional WB_ADMIN_TOKEN, same as the app
+// optional WB_ADMIN_TOKEN: taken once from the address, then removed from it and sent as a header only
+const T = (() => { const u = new URL(location.href), t = u.searchParams.get("t"); if (t) { try { sessionStorage.setItem("wb_at", t); } catch {} u.searchParams.delete("t"); history.replaceState(null, "", u.pathname + u.search + u.hash); }
+  try { return t || sessionStorage.getItem("wb_at") || ""; } catch { return t || ""; } })();
 async function api(path, body) {
-  const url = path + (T ? (path.includes("?") ? "&" : "?") + "t=" + encodeURIComponent(T) : "");
-  const r = await fetch(url, body === undefined ? {cache: "no-store"} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const url = path, H = T ? {"X-Admin-Token": T} : {};
+  const r = await fetch(url, body === undefined ? {cache: "no-store", headers: H} : {method: "POST", headers: {"Content-Type": "application/json", ...H}, body: JSON.stringify(body)});
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { const e = new Error(j.error || "Erreur " + r.status); e.status = r.status; e.data = j; throw e; }
   return j;

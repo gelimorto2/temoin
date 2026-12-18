@@ -1682,3 +1682,40 @@ label.hb{cursor:pointer}
 .faster>.ic:first-child{flex:none;color:#ffd400}.faster span{flex:1}.faster b{display:block;font-family:var(--hd);font-size:18px;text-transform:uppercase;color:#ffd400}.faster small{display:block;color:var(--mut);font-size:13px;line-height:1.35}
 
 .growban .ginfo{width:52px;font-size:26px;border-width:2px}
+
+/* SOS wizard */
+.sosstep h2{font-family:var(--hd);font-size:34px;line-height:1.05;text-transform:uppercase;margin:8px 0 10px}
+.sosstep p{font-size:19px;line-height:1.5}
+.sosbar{height:6px;background:var(--line)}.sosbar i{display:block;height:100%;background:var(--fg)}
+.sosopt{display:flex;align-items:center;gap:14px;width:100%;padding:16px;margin-bottom:10px;border:2px solid var(--fg);border-radius:0;background:transparent;color:var(--fg);font-family:var(--hd);font-weight:700;font-size:22px;line-height:1.1;text-transform:uppercase;text-align:left;cursor:pointer}
+.sosopt .ic{width:28px;height:28px;flex:none}.sosopt .ic.chev{margin-left:auto;width:20px;height:20px}
+.sosopt span{flex:1}.sosopt small{display:block;margin-top:4px;font-family:var(--font,inherit);font-size:14px;font-weight:500;text-transform:none;color:var(--mut)}
+.sosopt:active{transform:scale(.98)}
+.sosnav{display:flex;gap:10px;margin-top:22px}.sosnav .btn{flex:1;height:56px;font-size:18px}.sosnav .btn.primary{flex:2}
+
+/* SOS wizard v2: coloured tiles, no scrolling */
+.soswrap{display:flex;flex-direction:column;height:100%;padding:10px 12px 12px;gap:10px;box-sizing:border-box;overflow:hidden}
+.sos112{flex:none;display:flex;align-items:center;justify-content:center;gap:10px;height:54px;background:#e5484d;color:#fff;font-family:var(--hd);font-weight:700;font-size:20px;text-transform:uppercase;text-decoration:none;animation:sospulse 1.8s infinite}
+.sos112 .ic{width:24px;height:24px}.sos112 b{font-size:30px}.sos112 span{font-size:16px;opacity:.95}
+@keyframes sospulse{0%{box-shadow:0 0 0 0 #e5484d99}70%,100%{box-shadow:0 0 0 14px #e5484d00}}
+.sosgrid{flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:repeat(4,minmax(0,1fr));gap:10px}
+.sostile{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:0;padding:8px;border:0;border-radius:0;background:var(--c);color:var(--k);font-family:var(--hd);font-weight:700;font-size:19px;line-height:1.05;text-transform:uppercase;text-align:center;cursor:pointer;overflow:hidden;animation:sospop .5s cubic-bezier(.2,1.4,.4,1) both;animation-delay:calc(var(--i)*70ms)}
+.sostile .ic{width:clamp(38px,8.5vh,68px);height:clamp(38px,8.5vh,68px);stroke-width:1.7;animation:sosfloat 3.2s ease-in-out infinite;animation-delay:calc(var(--i)*-.45s)}
+.sostile::after{content:"";position:absolute;inset:0;background:linear-gradient(105deg,transparent 40%,#fff5 50%,transparent 60%);transform:translateX(-120%);animation:sosshine 4.5s ease-in-out infinite;animation-delay:calc(var(--i)*.5s)}
+.sostile:active{transform:scale(.94)}
+@keyframes sospop{from{opacity:0;transform:scale(.6) translateY(18px)}to{opacity:1;transform:none}}
+@keyframes sosfloat{50%{transform:translateY(-4px) rotate(-4deg)}}
+@keyframes sosshine{0%,60%{transform:translateX(-120%)}100%{transform:translateX(120%)}}
+.sosask{flex:none;display:flex;align-items:center;justify-content:center;gap:8px;height:40px;color:var(--mut);font-size:15px;text-decoration:none}
+.sosprog{flex:none;display:flex;gap:5px}.sosprog i{flex:1;height:7px;background:var(--line);transition:background .3s}.sosprog i.on{background:var(--c)}
+.sosbody{flex:1;min-height:0;overflow-y:auto;animation:sosslide .35s cubic-bezier(.2,.9,.3,1) both}
+@keyframes sosslide{from{opacity:0;transform:translateX(34px)}to{opacity:1;transform:none}}
+.sosbadge{width:84px;height:84px;display:grid;place-items:center;background:var(--c);color:var(--k);margin:6px 0 12px;animation:sospop .5s cubic-bezier(.2,1.4,.4,1) both}
+.sosbadge .ic{width:52px;height:52px;stroke-width:1.7}.sosbadge.done .ic{stroke-width:2.4}
+.sosbody small{display:block;color:var(--mut);font-size:14px;margin-bottom:2px}
+.sosbody h2{font-family:var(--hd);font-size:34px;line-height:1.02;text-transform:uppercase;margin:4px 0 10px;color:var(--fg)}
+.sosbody p{font-size:19px;line-height:1.45;margin:0 0 14px}
+.sosact{margin-bottom:10px;border:2px solid var(--c)!important;color:var(--fg)}
+.sosnav{flex:none;display:flex;gap:10px}.sosnav .btn{flex:1;height:58px;font-size:18px}
+.sosnav .btn.sosnext{flex:2;background:var(--c);color:var(--k);border:0;animation:sosglow 2s ease-out infinite}
+@keyframes sosglow{0%{box-shadow:0 0 0 0 var(--c)}70%,100%{box-shadow:0 0 0 12px transparent}}
