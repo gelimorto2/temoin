@@ -946,6 +946,29 @@ def ai_when_where(r):
     return " ; ".join(out)
 
 
+def ai_seed(r):
+    """A plain starting sentence from what the person declared (no AI): used when the image AI is down."""
+    try:
+        from zoneinfo import ZoneInfo
+        from datetime import datetime
+        when = ""
+        if r["event_ts"]:
+            dt = datetime.fromtimestamp(r["event_ts"], ZoneInfo("Europe/Paris"))
+            when = f"Le {_JOURS[dt.weekday()]} {dt.day} {_MOIS[dt.month - 1]} {dt.year}" + ("" if r["approx"] else f" vers {dt.hour} h {dt.minute:02d}")
+        place = (r["place"] or "").strip()
+        city_ = nearest_city(r["lat"], r["lon"]) if r["lat"] is not None and r["lon"] is not None else None
+        where = ", ".join(x for x in (city_, place) if x)
+        if when and where:
+            return f"{when}, à {where} : "
+        if when:
+            return f"{when} : "
+        if where:
+            return f"À {where} : "
+    except Exception:
+        pass
+    return ""
+
+
 def review_report(rid):
     """Runs the vision check and stores {ai_json, ai_verdict, ai_text}. Verdict 'indisponible' when the AI can't answer."""
     import ai
@@ -2448,8 +2471,21 @@ class H(BaseHTTPRequestHandler):
             try:
                 a = ai.review(frames(rid, r["media_kind"]), str(d.get("text") or r["text"] or ""), ctx)
             except Exception as e:
-                print(f"[ai describe] {rid}: {type(e).__name__}", flush=True)
-                return self.send(503, {"error": "L'IA ne répond pas pour l'instant."})
+                print(f"[ai describe] {rid}: {type(e).__name__} {str(e)[:80]}", flush=True)
+                # the image AI is down (provider side): rewrite what the person wrote, with the date and place they declared;
+                # without any text, give the start of a sentence they can finish. The client says the AI did not see the video.
+                txt = str(d.get("text") or r["text"] or "").strip()
+                out = ""
+                if len(txt) >= 10:
+                    try:
+                        out = ai.scrub("".join(ai.stream(ai.describe_messages(txt, ctx), 600, ai.REWRITE_MODELS)).strip())[:800]
+                    except Exception:
+                        out = ""
+                if not out:
+                    out = ai_seed(r).strip()
+                if not out:
+                    return self.send(503, {"error": "L'IA ne peut pas regarder les vidéos pour l'instant (panne chez le fournisseur d'analyse d'images)."})
+                return self.send(200, {"text": out, "scene": "", "degraded": True})
             if not a.get("description"):
                 return self.send(503, {"error": "L'IA n'a rien pu dire de cette vidéo."})
             return self.send(200, {"text": a["description"], "scene": a.get("scene", "")})

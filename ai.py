@@ -75,7 +75,8 @@ MODES = {
 DESCRIBE = """Tu réécris la description d'un signalement publié sur Témoin (vidéo de violences : intervention des forces de l'ordre, manifestation ou agression dans l'espace public).
 Règles : 2 à 5 phrases, français simple, factuel, chronologique, à la première personne si la personne était témoin.
 Garde tous les faits donnés et n'en ajoute AUCUN. N'exagère pas, ne répète pas une même idée, n'invente ni durée, ni nombre, ni intensité. Pas de noms, pas de numéros, pas d'adresse précise, pas d'insulte,
-pas d'accusation ni de qualification pénale (écris ce qu'on voit, pas ce qu'on en pense). Réponds uniquement par le texte réécrit."""
+pas d'accusation ni de qualification pénale (écris ce qu'on voit, pas ce qu'on en pense). Si le contexte donne la date, l'heure et le lieu, la première phrase les donne (« Le vendredi 18 décembre vers 15 h, à Paris : … ») sans rien préciser de plus que ce qui est donné.
+Réponds uniquement par le texte réécrit."""
 
 
 def key():
