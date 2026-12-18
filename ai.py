@@ -6,7 +6,7 @@ Safety design:
   phone numbers or URLs, never to advise resisting, and to refer to a lawyer / Point-justice / Défenseur des droits.
 - Phone numbers, emails and links are masked before anything is sent to NVIDIA NIM. Nothing is stored or logged.
 """
-import json, os, re, time, urllib.error, urllib.request
+import threading, json, os, re, time, urllib.error, urllib.request
 from pathlib import Path
 
 KEY_FILE = os.environ.get("WB_NVIDIA_KEY_FILE", str(Path(__file__).parent / ".nvidia-key"))
@@ -197,18 +197,137 @@ GROQ_KEY_FILE = os.environ.get("WB_GROQ_KEY_FILE", str(Path(__file__).parent / "
 GROQ_VISION = os.environ.get("WB_GROQ_VISION_MODEL", "qwen/qwen3.8-27b")
 
 
+_groq_lock = threading.Lock()   # Groq allows ~8000 tokens a minute: one image review at a time, the next waits its turn
+
+
 def vision_fallback(msgs):
     if os.environ.get("WB_VISION_FALLBACK", "1") == "0":
         raise RuntimeError("fallback disabled")
     gk = Path(GROQ_KEY_FILE).read_text().strip()
-    body = json.dumps({"model": GROQ_VISION, "temperature": 0.1, "max_tokens": 900,
+    body = json.dumps({"model": GROQ_VISION, "temperature": 0.1, "max_tokens": 700,
                        "response_format": {"type": "json_object"}, "messages": msgs}).encode()
     req = urllib.request.Request("https://api.groq.com/openai/v1/chat/completions", data=body,
                                  headers={"Authorization": "Bearer " + gk, "Content-Type": "application/json", "User-Agent": "temoin-test/0.1"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        out = json.load(r)["choices"][0]["message"]["content"] or ""
-    print("[ai] vision: NVIDIA down, answered by the backup", flush=True)
-    return out
+    with _groq_lock:
+        for attempt in range(4):
+            try:
+                with urllib.request.urlopen(req, timeout=60) as r:
+                    out = json.load(r)["choices"][0]["message"]["content"] or ""
+                print("[ai] vision: NVIDIA down, answered by the backup", flush=True)
+                return out
+            except urllib.error.HTTPError as e:
+                wait = float(e.headers.get("retry-after") or 8)
+                if e.code in (429, 500, 502, 503) and attempt < 3 and wait <= 40:
+                    print(f"[ai] vision backup busy ({e.code}), retry in {wait:.0f}s", flush=True)
+                    time.sleep(wait + 0.5)
+                    continue
+                raise
+
+
+# ---------- short checks: one word back ("oui"/"non"), and a description + the same check in one call ----------
+VERIFY = """Tu vérifies des images (visages déjà floutés) tirées d'une vidéo avant sa publication sur « Témoin » (événements publics en France : manifestations, interventions des forces de l'ordre, violences, espace public).
+Réponds UNIQUEMENT par un mot : oui ou non.
+oui = on voit une scène réelle de ce genre, aucun visage net, aucun nom, aucune plaque d'immatriculation ni adresse lisible, et le texte de la personne ne contredit pas les images.
+non = tout le reste, ou au moindre doute."""
+
+DESCRIBE_VERIFY = """Tu regardes des images (visages déjà floutés) tirées d'une vidéo qui va être publiée sur « Témoin » (événements publics en France : manifestations, interventions des forces de l'ordre, violences, espace public).
+Réponds UNIQUEMENT par un objet JSON avec deux clés :
+"description" : 2 à 4 phrases factuelles qui décrivent ce qu'on VOIT (le jour ou la nuit, la foule, les uniformes, les véhicules, les gestes), sans nom, sans accusation, sans qualification pénale, sans rien inventer. Si la date, l'heure ou le lieu sont donnés, la première phrase les donne (« Le vendredi 18 décembre vers 15 h, à Paris : … ») ; jamais de numéro de rue ; ils ne se voient pas sur l'image, ne dis pas qu'on les voit. Si la personne a déjà écrit un texte, garde ses faits et n'en ajoute aucun.
+"ok" : "oui" ou "non". "oui" = scène réelle de ce genre, aucun visage net, aucun nom, plaque d'immatriculation ni adresse lisible. "non" = tout le reste, ou au moindre doute."""
+
+_YES = ("oui", "yes")
+
+
+def _img(b):
+    import base64
+    return {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(b).decode()}}
+
+
+def _shrink(jpeg, side=448):
+    """Smaller frame for the backup provider (it limits input tokens per minute)."""
+    import subprocess
+    try:
+        p = subprocess.run(["ffmpeg", "-v", "error", "-i", "pipe:0", "-vf", f"scale='if(gt(iw,ih),{side},-2)':'if(gt(iw,ih),-2,{side})'",
+                            "-q:v", "6", "-frames:v", "1", "-f", "image2", "pipe:1"], input=jpeg, capture_output=True, timeout=20)
+        return p.stdout or jpeg
+    except Exception:
+        return jpeg
+
+
+def _post_vision(url, token, model, system, user_text, jpegs, max_tokens, json_mode, extra=None, retries=3, maxwait=40):
+    payload = {"model": model, "temperature": 0.1, "max_tokens": max_tokens, **(extra or {}),
+               "messages": [{"role": "system", "content": system}, {"role": "user", "content": [{"type": "text", "text": user_text}] + [_img(b) for b in jpegs[:3]]}]}
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={"Authorization": "Bearer " + token, "Content-Type": "application/json", "User-Agent": "temoin-test/0.1"})
+    for attempt in range(retries):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.load(r)["choices"][0]["message"]["content"] or ""
+        except urllib.error.HTTPError as e:
+            body = e.read() or b""
+            wait = float(e.headers.get("retry-after") or 6)
+            if e.code == 503 and b"content safety" in body:
+                raise   # the provider's image filter is down: no point retrying
+            if e.code in (429, 500, 502, 503) and attempt < retries - 1 and wait <= maxwait:
+                time.sleep(wait + 0.5)
+                continue
+            raise
+
+
+def vision_text(system, user_text, jpegs, max_tokens, json_mode):
+    """NVIDIA first; Groq (smaller images, one at a time) when it fails."""
+    k = key()
+    try:
+        if not k:
+            raise RuntimeError("no NVIDIA NIM key")
+        return _post_vision(URL, k, VISION_MODEL, system, user_text, jpegs, max_tokens, json_mode, extra=NO_THINK)
+    except Exception as first:
+        if os.environ.get("WB_VISION_FALLBACK", "1") == "0":
+            raise
+        try:
+            gk = Path(GROQ_KEY_FILE).read_text().strip()
+            # Groq counts ~2000 input tokens per image and allows 7000 a minute: two frames (start and end), one check at a time
+            two = jpegs if len(jpegs) <= 2 else [jpegs[0], jpegs[-1]]
+            with _groq_lock:
+                out = _post_vision("https://api.groq.com/openai/v1/chat/completions", gk, GROQ_VISION, system, user_text, two, max_tokens, json_mode, retries=4, maxwait=65)
+            print("[ai] vision: NVIDIA down, answered by the backup", flush=True)
+            return out
+        except Exception as second:
+            print(f"[ai] vision fallback failed: {type(second).__name__} {str(second)[:80]}", flush=True)
+            raise first
+
+
+def _compat(ok, why="", description=""):
+    """The shape the rest of the app reads (ai_json / verdict). A "non" always goes to a human: the AI never rejects on its own."""
+    return {"scene": "", "forces_visibles": "oui", "correspond_au_texte": "oui" if ok else "incertain",
+            "visage_reconnaissable": "non" if ok else "incertain", "info_perso_lisible": "non" if ok else "incertain",
+            "pertinent": "oui" if ok else "incertain", "interet": "", "description": description, "tags": [],
+            "avis": "ok" if ok else "a_revoir", "raisons": [] if ok else [why or "La vérification automatique n'a pas pu confirmer : relecture par une personne."]}
+
+
+def verify(jpegs, text, context):
+    """One word back. Returns the compat dict."""
+    out = vision_text(VERIFY, f"Texte de la personne : {scrub(text[:600]) or '(vide)'}\nInfos : {scrub(context[:400])}", jpegs, 8, False)
+    w = re.sub(r"<think>.*?</think>", "", out, flags=re.S).strip().lower()
+    w = re.sub(r"^[^a-zé]+", "", w)
+    if w.startswith(_YES):
+        return _compat(True)
+    if w.startswith("non") or w.startswith("no"):
+        return _compat(False)
+    raise ValueError("unclear answer")
+
+
+def describe_and_verify(jpegs, text, context):
+    """One call: the description to propose and the yes/no check. Returns (description, compat dict)."""
+    out = vision_text(DESCRIBE_VERIFY, f"Texte de la personne : {scrub(text[:600]) or '(vide)'}\nInfos : {scrub(context[:400])}", jpegs, 420, True)
+    m = re.search(r"\{.*\}", out, re.S)
+    j = json.loads(m.group(0) if m else out)
+    desc = scrub(str(j.get("description", "")))[:800].strip()
+    if not desc:
+        raise ValueError("no description")
+    ok = str(j.get("ok", "")).strip().lower().startswith(_YES)
+    return desc, _compat(ok, description=desc)
 
 
 def review(jpegs, text, context):

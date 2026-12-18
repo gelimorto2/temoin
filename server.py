@@ -987,7 +987,7 @@ def review_report(rid):
         else:
             ctx = (f"Type : {'avec violences' if r['violence'] != 0 else 'vidéo normale (pas de violence annoncée)'} ; "
                    f"Impliqués : {r['involved']} ; tags : {r['tags']} ; blessé : {r['injured']} ; rôle : {r['role']} ; " + ai_when_where(r))
-            a = ai.review(frames(rid, r["media_kind"]), text, ctx)
+            a = ai.verify(frames(rid, r["media_kind"]), text, ctx)
             a["normal"] = r["violence"] == 0
         v = ai.verdict(a)
     except Exception as e:
@@ -2470,7 +2470,12 @@ class H(BaseHTTPRequestHandler):
             import ai
             ctx = f"Impliqués : {d.get('involved') or r['involved']} ; tags : {d.get('tags') or r['tags']} ; rôle : {r['role']} ; " + ai_when_where(r)
             try:
-                a = ai.review(frames(rid, r["media_kind"]), str(d.get("text") or r["text"] or ""), ctx)
+                desc, a = ai.describe_and_verify(frames(rid, r["media_kind"]), str(d.get("text") or r["text"] or ""), ctx)
+                a["normal"] = r["violence"] == 0
+                # the check is done in the same call, silently: stored for the publication step (valid for this exact description)
+                if r["status"] in ("processing", "review", "moderation"):
+                    with db() as c:
+                        c.execute("UPDATE reports SET ai_json=?, ai_verdict=?, ai_text=? WHERE id=?", (json.dumps(a), ai.verdict(a), sha(desc), rid))
             except Exception as e:
                 print(f"[ai describe] {rid}: {type(e).__name__} {str(e)[:80]}", flush=True)
                 # the image AI is down (provider side): rewrite what the person wrote, with the date and place they declared;
@@ -2487,9 +2492,7 @@ class H(BaseHTTPRequestHandler):
                 if not out:
                     return self.send(503, {"error": "L'IA ne peut pas regarder les vidéos pour l'instant (panne chez le fournisseur d'analyse d'images)."})
                 return self.send(200, {"text": out, "scene": "", "degraded": True})
-            if not a.get("description"):
-                return self.send(503, {"error": "L'IA n'a rien pu dire de cette vidéo."})
-            return self.send(200, {"text": a["description"], "scene": a.get("scene", "")})
+            return self.send(200, {"text": desc, "scene": ""})
         m = re.fullmatch(r"/api/reports/(\d+)/comments", p)
         if m:
             rid = int(m.group(1))
