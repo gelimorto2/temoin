@@ -1425,6 +1425,10 @@ class H(BaseHTTPRequestHandler):
                 un = c.execute("SELECT COUNT(*) FROM notifs WHERE user_id=? AND read=0", (me["id"],)).fetchone()[0]
             who = {"email": me["email"], "provider": me["provider"], "mfa": None if me["provider"] else (me["mfa"] or "totp"),
                    "avatar_public": bool(me["avatar_public"]), "has_avatar": bool(me["avatar_public"]) and (AVATARS / f"{me['id']}.jpg").exists(), "has_login": me["provider"] == "email" or bool(me["alt_key"] and me["pwhash"]), "pseudo": me["pseudo"], "onboarded": bool(me["onboarded"] or me["pseudo"])}
+            with db() as c:   # the first 200 accounts: "Témoin fondateur" on their profile (a small thank-you, nothing else)
+                rank = c.execute("SELECT COUNT(*) FROM users WHERE id<=?", (me["id"],)).fetchone()[0]
+            if rank <= 200:
+                who["founder"] = rank
             if is_admin(me):
                 with db() as c:
                     who["admin"] = c.execute("SELECT COUNT(*) FROM reports WHERE status='moderation' OR (flags>0 AND status='published')").fetchone()[0]
