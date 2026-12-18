@@ -694,6 +694,11 @@ const shortDate = ts => {
   const days = Math.round((new Date(now.toDateString()) - new Date(d.toDateString())) / 864e5);
   return days === 0 ? `Aujourd'hui, ${hm2}` : days === 1 ? `Hier, ${hm2}` : `${d.toLocaleDateString("fr-FR", {day: "numeric", month: "short"})}, ${hm2}`;
 };
+function storLine(s) {
+  if (!s || !s.limit) return "";
+  const gb = x => (x / 2 ** 30).toFixed(x >= 2 ** 30 ? 1 : 2).replace(".", ","), pct = Math.min(100, s.used / s.limit * 100);
+  return `<div class="storv${pct >= 90 ? " full" : ""}"><div><b>Stockage</b><span>${gb(s.used)} / ${gb(s.limit)} Go</span></div><div class="sbar"><i style="width:${pct.toFixed(1)}%"></i></div><small>Seules les vidéos non publiées comptent.</small></div>`;
+}
 const vidCard = r => {
   const st = STATUS[r.status] || [r.status, ""], thumb = ["review", "published", "moderation", "rejected"].includes(r.status);
   const img = thumb ? `<img src="${r.blurred === false && r.pthumb ? "pthumb/" : "thumb/"}${r.id}" alt="" loading="lazy">` : r.pthumb && ["processing", "failed"].includes(r.status) ? `<img src="pthumb/${r.id}" alt="" loading="lazy">` : `<span class="ph">${ic(r.status === "failed" ? "alert" : "video")}</span>`;
@@ -714,7 +719,6 @@ function readiness() {
   return [
     {k: "compte", ok: !!me, t: "Créer mon compte", d: me ? "Ce qui est filmé part dessus, à l'abri" : "Sans compte, la vidéo reste seulement sur ce téléphone", href: "#/register"},
     {k: "cam", ok: !!P.get("cam", false), t: "Autoriser caméra et micro", d: "Pour ne pas perdre 10 secondes le jour où ça compte", act: "cam"},
-    {k: "proche", ok: !!proche, t: proche ? `Proche : ${proche.name}` : "Choisir un proche de confiance", d: proche ? "Un geste pour lui envoyer votre live" : "Il pourra voir votre live et en garder une copie", act: "proche"},
     {k: "fiches", ok: !!P.get("fiches", false), t: "Lire les 4 réflexes", d: "Contrôle, violences, blessure, garde à vue", href: "#/urgence"},
   ];
 }
@@ -837,9 +841,10 @@ async function home() {
   setTop(`<h1>Filmer</h1><a class="iconbtn ghtop" href="https://github.com/gelimorto2/temoin" target="_blank" rel="noopener" aria-label="Code ouvert sur GitHub" title="Code ouvert : vérifie-le sur GitHub"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 0-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2 0-.4-.5-1.6.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/></svg></a>`);
   const live = canLive(), pr = P.get("proche", null);
   let mine = [];
-  let allv = [];
-  if (me) try { allv = (await api("api/mine")).reports; mine = allv.slice(0, 6); } catch {}
+  let allv = [], stor = null;
+  if (me) try { allv = (await api("api/mine")).reports; mine = allv; } catch {}
   let comm = null;
+  if (me && allv.length) try { stor = (await api("api/me")).storage || null; } catch {}
   if (me) try { comm = (await api("api/community")).n; } catch {}
   setView(`<div class="pane" id="paneA">${me ? growBanner(comm) : rdvCard()}<div class="hrec">
       <div class="hbtns">
@@ -866,9 +871,8 @@ async function home() {
       ${!live || !me ? `<p>${!live ? "Le direct a besoin de l'appli Témoin. Ici, ajoutez une vidéo déjà filmée."
         : "Filmez maintenant, partez après."}</p>` : ""}
       ${live && !me ? `<a class="warnbox" href="#/login"><b>Non connecté·e</b><span>Sans compte, la vidéo reste sur ce téléphone et n'est pas sauvegardée.</span><u>Se connecter</u></a>` : ""}
-      ${me ? `<button class="lnk sm" id="setp">${pr ? "Proche prévenu en un geste : " + esc(pr.name) : "Choisir un proche à prévenir"}</button>` : ""}
     </div></div>
-    ${mine.length ? `<div class="pane" id="paneB" hidden><button class="vsw up" id="vback" type="button">${ic("chev", "vdc")} Filmer</button><div class="myvh"><h2>Mes vidéos</h2><span>${allv.length} à l'abri${allv.filter(r => r.status === "published").length ? ` · ${allv.filter(r => r.status === "published").length} publique${allv.filter(r => r.status === "published").length > 1 ? "s" : ""}` : ""}</span></div><div class="myvg">${mine.map(vidCard).join("")}</div><a class="btn block myvall" href="#/dossiers">${ic("folder", "sm")}Tout voir${allv.length > mine.length ? ` (${allv.length})` : ""}</a></div>` : ""}`);
+    ${mine.length ? `<div class="pane" id="paneB" hidden><button class="vsw up" id="vback" type="button">${ic("chev", "vdc")} Filmer</button><div class="myvh"><h2>Mes vidéos</h2><span>${allv.length} à l'abri${allv.filter(r => r.status === "published").length ? ` · ${allv.filter(r => r.status === "published").length} publique${allv.filter(r => r.status === "published").length > 1 ? "s" : ""}` : ""}</span></div><div class="myvg">${mine.map(vidCard).join("")}</div>${storLine(stor)}</div>` : ""}`);
   if (mine.length) {
     const A = $("#paneA"), B = $("#paneB");
     let busy = false;
@@ -907,7 +911,6 @@ async function home() {
     cleanup.push(() => clearInterval(rt));
   }
   if (mine.length) inviteOnce("inv_vid", "Votre vidéo est à l'abri", "Plus il y a de témoins, plus les images sont solides. Invitez quelques proches à installer Témoin.");
-  const sp = $("#setp"); if (sp) sp.onclick = () => procheSheet(home);
 
 }
 function welcome(step = 0) {
@@ -984,7 +987,6 @@ function openSignal(done) {
   sheet(`<h3 class="sos-h">${ic("pin")} Que se passe-t-il ?</h3>
     <p class="help" style="margin-bottom:12px">Touchez ce que vous voyez. Un point anonyme apparaît sur la carte pour les autres témoins pendant ${SIGNAL_MIN} min, puis il disparaît.</p>
     <div class="chips sigk">${Object.entries(SIGNALS).map(([k, l]) => `<button class="chip" data-k="${k}">${sgIc(k, "sm")}${l}</button>`).join("")}</div>
-    ${pr ? `<label class="sigsms"><input type="checkbox" id="sigsms"> Prévenir aussi ${esc(pr.name)} par SMS</label>` : ""}
     <button class="btn primary block" id="sigok" disabled>Choisissez ce que vous signalez</button>
     <a class="btn block sos-112" href="tel:112">${ic("phone", "sm")}Appeler le 112</a>
     <button class="btn ghost block" id="sosno">Annuler</button>`, (panel, close) => {
@@ -2623,7 +2625,7 @@ function a2hsSheet() {
 async function accountView() {
   const pr = P.get("proche", null);
   setTop(`<h1 style="margin-left:14px">Moi</h1>`);
-  const procheRow = `<button class="li" id="proche">${ic("users")}<div><b>Proche à prévenir</b><small>${pr ? esc(pr.name) + (pr.phone ? " · " + esc(pr.phone) : "") : "Personne pour l'instant"}</small></div>${ic("chev", "chev")}</button>`;
+  const procheRow = "";
   if (!me) {
     setView(`<div class="hero"><h2>Mettez vos vidéos à l'abri</h2><p>Avec un compte, ce que vous filmez part sur le serveur pendant que vous filmez.</p>
       <a class="btn primary block" href="#/login" style="margin-top:18px">Se connecter avec Telegram</a></div>
@@ -2682,7 +2684,7 @@ async function accountView() {
       });
     $("#delacc").onclick = deleteAccountSheet;
   }
-  $("#proche").onclick = () => procheSheet(accountView);
+  { const pe = $("#proche"); if (pe) pe.onclick = () => procheSheet(accountView); }
   wireTheme(accountView);
 }
 document.addEventListener("click", e => {
