@@ -820,7 +820,7 @@ const GOALS = [200, 500, 1000, 2500, 5000];
 function growBanner(n) {
   const goal = GOALS.find(g => (n || 0) < g) || GOALS[GOALS.length - 1], C = 213.63;
   const ring = n == null ? "" : `<div class="gring"><svg viewBox="0 0 80 80" aria-hidden="true"><circle class="rb" cx="40" cy="40" r="34"/><circle class="rf" id="gfill" cx="40" cy="40" r="34" stroke-dasharray="${C}" stroke-dashoffset="${C}" data-off="${(C * (1 - Math.min(n / goal, 1))).toFixed(1)}"/></svg><b>${n}</b></div>`;
-  return `<div class="growban">${ring}<div class="gt"><b>Objectif : ${goal} témoins</b><span>${n == null ? "Plus on est, plus les images sont solides." : (goal - n) + " de plus et les images sont plus solides."}</span></div>
+  return `<div class="growban">${ring}<div class="gt"><b>Objectif : ${goal} témoins</b><span>${new Date() < RDV_END ? "pour le 19 décembre" : "Plus on est, plus les images sont solides."}</span></div>
     <button class="hb share inv" id="rdvsh" type="button" aria-label="Inviter ses amis">${ic("share")}<span>Inviter</span></button></div>`;
 }
 async function home() {
@@ -831,7 +831,7 @@ async function home() {
   if (me) try { mine = (await api("api/mine")).reports.slice(0, 3); } catch {}
   let comm = null;
   if (me) try { comm = (await api("api/community")).n; } catch {}
-  setView(`<div class="pane" id="paneA">${rdvCard()}<div class="hrec">
+  setView(`<div class="pane" id="paneA">${me ? growBanner(comm) : rdvCard()}<div class="hrec">
       <div class="hbtns">
         <div class="hrow">
           <a class="hb cam big" href="${live ? "#/live" : "#/new"}" aria-label="Filmer"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 19a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5 4.75 4.75 0 0 1 17.5 19z"/><rect x="8.3" y="11.7" width="5" height="4" fill="currentColor"/><path d="M13.3 13.1 16 11.9v3.2l-2.7-1.2z" fill="currentColor"/></svg><span>Filmer</span></a>
@@ -857,12 +857,24 @@ async function home() {
       ${live && !me ? `<a class="warnbox" href="#/login"><b>Non connecté·e</b><span>Sans compte, la vidéo reste sur ce téléphone et n'est pas sauvegardée.</span><u>Se connecter</u></a>` : ""}
       ${me ? `<button class="lnk sm" id="setp">${pr ? "Proche prévenu en un geste : " + esc(pr.name) : "Choisir un proche à prévenir"}</button>` : ""}
     </div>
-    ${me ? growBanner(comm) : ""}
     ${mine.length ? `<button class="vsw" id="vgo" type="button">Vos vidéos ${ic("chev", "vdc")}</button>` : ""}</div>
     ${mine.length ? `<div class="pane" id="paneB" hidden><button class="vsw up" id="vback" type="button">${ic("chev", "vdc")} Filmer</button><div class="subh" id="myvids">Mes vidéos<a href="#/dossiers">Tout voir</a></div><div class="vlist">${mine.map(vidRow).join("")}</div></div>` : ""}`);
   if (mine.length) {
     const A = $("#paneA"), B = $("#paneB");
-    const show = b => { A.hidden = b; B.hidden = !b; view.scrollTop = 0; };
+    let busy = false;
+    const show = b => {
+      if (busy || b === A.hidden) return;
+      const out = b ? A : B, inn = b ? B : A, d = b ? 1 : -1;
+      view.scrollTop = 0;
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches || !out.animate) { out.hidden = true; inn.hidden = false; return; }
+      busy = true;
+      const prev = view.style.position; view.style.position = "relative";
+      out.style.cssText = "position:absolute;left:0;right:0;top:0;pointer-events:none";
+      inn.hidden = false;
+      const o = out.animate([{transform: "none", opacity: 1}, {transform: `translateY(${-d * 44}px)`, opacity: 0}], {duration: 150, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards"});
+      const i = inn.animate([{transform: `translateY(${d * 44}px)`, opacity: 0}, {transform: "none", opacity: 1}], {duration: 320, delay: 110, easing: "cubic-bezier(.16,1,.3,1)", fill: "backwards"});
+      i.onfinish = () => { out.hidden = true; out.style.cssText = ""; o.cancel(); view.style.position = prev; busy = false; };
+    };
     $("#vgo").onclick = () => show(true); $("#vback").onclick = () => show(false);
     let y0 = null, x0 = 0;
     const ts = e => { if (e.touches.length === 1) { y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; } else y0 = null; };
@@ -2466,9 +2478,9 @@ const TERMS_HTML = "<h3>1. Ce qu&#x27;est Témoin</h3><p>Témoin est un outil po
 function termsGate(then) {
   document.body.classList.add("offmode");
   setTop(`<h1 style="margin-left:12px">Conditions</h1>`);
-  setView(`<div class="termsgate"><h2>Conditions d'utilisation</h2>
-    
-    <div class="termsbox">${TERMS_HTML}</div>
+  setView(`<div class="termsgate"><h2>Dernière étape</h2>
+    <ul class="tsum"><li>${ic("lock", "sm")}<span><b>Vos vidéos sont privées.</b> Rien n'est publié sans vous, et les visages sont floutés si vous publiez.</span></li><li>${ic("shield", "sm")}<span><b>Pas de nom, pas d'email gardé.</b> Seulement une empreinte de votre identifiant.</span></li><li>${ic("alert", "sm")}<span><b>Pas un service d'urgence.</b> En cas de danger, appelez le 112.</span></li><li>${ic("check", "sm")}<span><b>Faits réels uniquement.</b> Pas de fausses alertes, pas de montage.</span></li></ul>
+    <details class="tfull"><summary>Lire les conditions complètes</summary><div class="termsbox">${TERMS_HTML}</div></details>
     <label class="check"><input type="checkbox" id="tok"><span>J'ai lu et j'accepte les conditions d'utilisation</span></label>
     <button class="btn primary block" id="tgo" disabled>Accepter et continuer</button>
     <p class="help" style="text-align:center;margin:10px 0 0">Besoin d'aide tout de suite ? <a href="tel:112">112</a> · <a href="#/urgence">Numéros et droits</a></p></div>`, {focus: true});
